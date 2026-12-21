@@ -261,7 +261,7 @@ def env_for(base: str, st: FakeState, extra: dict | None = None) -> dict:
         "RLT_GEMINI_BASE": base, "RLT_GROQ_BASE": f"{base}/groq", "RLT_MISTRAL_BASE": f"{base}/mistral",
         "RLT_OPENROUTER_BASE": f"{base}/openrouter",
         "RLT_LLM_ORDER": "gemini,groq,mistral,extractive", "RLT_ASR_ORDER": "groq,sphinx",
-        "RLT_CHUNK_SECONDS": "20", "RLT_LLM_PAUSE": "0", "RLT_KEYFRAME_MIN_GAP": "3",
+        "RLT_CHUNK_SECONDS": "20", "RLT_LLM_PAUSE": "0", "RLT_ASR_WAIT_TOTAL": "0", "RLT_KEYFRAME_MIN_GAP": "3",
         "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
     })
     env.update(extra or {})

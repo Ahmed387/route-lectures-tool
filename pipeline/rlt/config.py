@@ -83,6 +83,8 @@ class Config:
     store_pdf_in_drive: bool = field(default_factory=lambda: _bool("RLT_STORE_PDF_IN_DRIVE", True))
     workdir: str = field(default_factory=lambda: _env("RLT_WORKDIR", "/tmp/rlt-work"))
     llm_pause: float = field(default_factory=lambda: float(_env("RLT_LLM_PAUSE", "4")))
+    asr_wait_max: float = field(default_factory=lambda: float(_env("RLT_ASR_WAIT_MAX", "1500")))
+    asr_wait_total: float = field(default_factory=lambda: float(_env("RLT_ASR_WAIT_TOTAL", "5400")))
     quota_wait: float = field(default_factory=lambda: float(_env("RLT_QUOTA_WAIT", "20")))
 
 

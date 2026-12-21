@@ -7,6 +7,8 @@ sphinx : PocketSphinx, offline English only (used for tests / last resort)
 from __future__ import annotations
 
 import os
+import re
+import time
 from dataclasses import dataclass, field
 
 import requests
@@ -33,7 +35,22 @@ class Transcript:
 
 
 class ASRError(RuntimeError):
-    pass
+    def __init__(self, msg: str, retry_after: float = 0.0):
+        super().__init__(msg)
+        self.retry_after = retry_after
+
+
+def _retry_after(r: requests.Response) -> float:
+    """Seconds Groq asks us to wait (header, or 'try again in 7m30.5s' in the message)."""
+    try:
+        return float(r.headers.get("retry-after", ""))
+    except ValueError:
+        pass
+    m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", r.text or "")
+    if m and any(m.groups()):
+        h, mi, se = (float(x) if x else 0.0 for x in m.groups())
+        return h * 3600 + mi * 60 + se
+    return 0.0
 
 
 def _groq(cfg: Config, chunk: AudioChunk) -> list[Segment]:
@@ -47,6 +64,8 @@ def _groq(cfg: Config, chunk: AudioChunk) -> list[Segment]:
                           headers={"Authorization": f"Bearer {cfg.groq_key}"},
                           data=data, files={"file": (os.path.basename(chunk.path), fh, "audio/mpeg")},
                           timeout=600)
+    if r.status_code == 429:
+        raise ASRError("groq http 429", retry_after=_retry_after(r) or 60.0)
     if r.status_code != 200:
         raise ASRError(f"groq http {r.status_code}")
     out = []
@@ -69,7 +88,13 @@ def _local(cfg: Config, chunk: AudioChunk) -> list[Segment]:
     if _LOCAL_MODEL is None:
         _LOCAL_MODEL = WhisperModel(cfg.whisper_model, device="cpu", compute_type="int8")
     lang = None if cfg.language in ("", "auto") else cfg.language
-    segs, _info = _LOCAL_MODEL.transcribe(chunk.path, language=lang, vad_filter=True, beam_size=1)
+    # Decode with ffmpeg ourselves: newer PyAV releases broke faster-whisper's own decoder (TypeError).
+    import numpy as np
+    import subprocess
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", chunk.path, "-ac", "1", "-ar", "16000",
+                          "-f", "s16le", "-"], check=True, capture_output=True).stdout
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    segs, _info = _LOCAL_MODEL.transcribe(audio, language=lang, vad_filter=True, beam_size=1)
     return [Segment(chunk.start + s.start, chunk.start + s.end, s.text.strip()) for s in segs if s.text.strip()]
 
 
@@ -117,22 +142,35 @@ def transcribe(cfg: Config, chunks: list[AudioChunk]) -> Transcript:
     order = [e.strip() for e in cfg.asr_order.split(",") if e.strip() in ENGINES]
     tr = Transcript()
     disabled: set[str] = set()
+    waited = 0.0
     for ch in chunks:
         got = None
         for name in order:
             if name in disabled:
                 continue
-            try:
-                got = ENGINES[name](cfg, ch)
-                tr.engines.append(name)
+            for _attempt in range(3):
+                try:
+                    got = ENGINES[name](cfg, ch)
+                    tr.engines.append(name)
+                    break
+                except ASRError as e:
+                    msg = str(e)
+                    log(f"asr {name} unavailable on chunk {ch.index}: {msg}")
+                    if msg in ("no key",) or "not installed" in msg:
+                        disabled.add(name)
+                    # Groq's free plan limits audio per hour: wait it out (better quality than the CPU fallback),
+                    # within a total budget so the run still ends in time.
+                    if e.retry_after and e.retry_after <= cfg.asr_wait_max and waited + e.retry_after <= cfg.asr_wait_total:
+                        log(f"asr {name}: waiting {int(e.retry_after)}s for the rate limit")
+                        time.sleep(e.retry_after + 2)
+                        waited += e.retry_after
+                        continue
+                    break
+                except Exception as e:  # noqa: BLE001
+                    log(f"asr {name} failed on chunk {ch.index}: {type(e).__name__}: {str(e)[:160]}")
+                    break
+            if got is not None:
                 break
-            except ASRError as e:
-                msg = str(e)
-                log(f"asr {name} unavailable on chunk {ch.index}: {msg}")
-                if msg in ("no key",) or "not installed" in msg:
-                    disabled.add(name)
-            except Exception as e:  # noqa: BLE001
-                log(f"asr {name} failed on chunk {ch.index}: {type(e).__name__}")
         if got is None:
             log(f"asr: chunk {ch.index} has no transcript")
             tr.engines.append("none")

@@ -6,6 +6,7 @@ quota, errors) is skipped for the rest of the run.
 from __future__ import annotations
 
 import base64
+import re
 import shutil
 import subprocess
 import time
@@ -37,6 +38,33 @@ def _check(r: requests.Response, name: str) -> None:
         raise ProviderError(f"{name} http {r.status_code}")
 
 
+def _version_key(name: str) -> tuple:
+    nums = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)", name)[:2]] or [0.0]
+    stable = not re.search(r"preview|exp|beta", name)
+    return (stable, nums)
+
+
+def pick_gemini(names: list[str]) -> str | None:
+    """Newest stable 'flash' text model from Google's own list (models get retired, so don't hard-code)."""
+    bad = re.compile(r"lite|image|tts|audio|live|embed|vision|thinking|learnlm|gemma|8b|native")
+    good = [n for n in names if "flash" in n and not bad.search(n)]
+    return max(good, key=_version_key) if good else None
+
+
+def pick_chat(names: list[str]) -> str | None:
+    """A strong general chat model from an OpenAI-style /models list."""
+    bad = re.compile(r"whisper|guard|tts|embed|vision|audio|playai|distil|instant|-8b|compound|prompt|safe")
+    ok = [n for n in names if not bad.search(n.lower())]
+    prefs = ["gpt-oss-120b", "llama-4-maverick", "llama-3.3-70b", "qwen3", "kimi", "deepseek", "llama-4-scout",
+             "mistral-medium", "mistral-small", "70b"]
+    for p in prefs:
+        hit = sorted([n for n in ok if p in n.lower()], key=_version_key, reverse=True)
+        if hit:
+            return hit[0]
+    sized = [(float(m.group(1)), n) for n in ok for m in [re.search(r"(\d+)b\b", n.lower())] if m]
+    return max(sized)[1] if sized else (ok[0] if ok else None)
+
+
 class Provider:
     name = "base"
     vision = False
@@ -53,6 +81,31 @@ class Gemini(Provider):
 
     def __init__(self, name: str, key: str, model: str, base: str):
         self.name, self.key, self.model, self.base = name, key, model, base.rstrip("/")
+        self._looked = False
+
+    def _post(self, body):
+        return requests.post(f"{self.base}/v1beta/models/{self.model}:generateContent",
+                             headers={"x-goog-api-key": self.key, "Content-Type": "application/json"},
+                             json=body, timeout=300)
+
+    def _rediscover(self) -> bool:
+        """The configured model was retired: pick the current one from Google's list (once per run)."""
+        if self._looked:
+            return False
+        self._looked = True
+        try:
+            r = requests.get(f"{self.base}/v1beta/models", params={"pageSize": 200},
+                             headers={"x-goog-api-key": self.key}, timeout=30)
+            names = [m["name"].split("/")[-1] for m in r.json().get("models", [])
+                     if "generateContent" in m.get("supportedGenerationMethods", [])]
+        except Exception:  # noqa: BLE001
+            return False
+        new = pick_gemini(names)
+        if new and new != self.model:
+            log(f"llm {self.name}: model {self.model} not found, using {new}")
+            self.model = new
+            return True
+        return False
 
     def available(self) -> bool:
         return bool(self.key)
@@ -65,9 +118,9 @@ class Gemini(Provider):
         body = {"system_instruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
-        r = requests.post(f"{self.base}/v1beta/models/{self.model}:generateContent",
-                          headers={"x-goog-api-key": self.key, "Content-Type": "application/json"},
-                          json=body, timeout=300)
+        r = self._post(body)
+        if r.status_code == 404 and self._rediscover():
+            r = self._post(body)
         _check(r, self.name)
         data = r.json()
         try:
@@ -81,6 +134,23 @@ class OpenAICompat(Provider):
                  extra: dict[str, str] | None = None):
         self.name, self.base, self.key, self.model = name, base.rstrip("/"), key, model
         self.json_mode, self.extra = json_mode, extra or {}
+        self._looked = False
+
+    def _rediscover(self, headers) -> bool:
+        if self._looked:
+            return False
+        self._looked = True
+        try:
+            r = requests.get(f"{self.base}/models", headers=headers, timeout=30)
+            names = [m["id"] for m in r.json().get("data", [])]
+        except Exception:  # noqa: BLE001
+            return False
+        new = pick_chat(names)
+        if new and new != self.model:
+            log(f"llm {self.name}: model {self.model} not found, using {new}")
+            self.model = new
+            return True
+        return False
 
     def available(self) -> bool:
         return bool(self.key)
@@ -93,6 +163,9 @@ class OpenAICompat(Provider):
             body["response_format"] = {"type": "json_object"}
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", **self.extra}
         r = requests.post(f"{self.base}/chat/completions", headers=headers, json=body, timeout=300)
+        if r.status_code in (400, 404) and "model" in r.text.lower() and self._rediscover(headers):
+            body["model"] = self.model
+            r = requests.post(f"{self.base}/chat/completions", headers=headers, json=body, timeout=300)
         _check(r, self.name)
         try:
             return r.json()["choices"][0]["message"]["content"]
