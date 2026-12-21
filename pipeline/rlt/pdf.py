@@ -144,8 +144,21 @@ def _footer(canvas, doc):
     canvas.drawCentredString(A4[0] / 2, 8 * mm, str(doc.page))
 
 
+def _designed():
+    """The designed HTML/CSS layout (WeasyPrint); None if it isn't installed."""
+    try:
+        import weasyprint  # noqa: F401
+        from . import report
+        return report
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_shots: int = 60) -> str:
     """Full lecture: summary, timeline, tasks, then the whole transcript with screenshots in place."""
+    r = _designed()
+    if r:
+        return r.lesson_pdf(a, shots, path, max_shots)
     doc = _doc(path, a.get("title", "lecture"))
     W = A4[0] - 32 * mm
     s: list[Any] = []
@@ -207,6 +220,9 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
 
 
 def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str) -> str:
+    r = _designed()
+    if r:
+        return r.compare_pdf(c, lessons, path)
     def lab(lid):
         return label(lessons[lid]) if lid in lessons else str(lid)
     doc = _doc(path, "comparison")
@@ -264,6 +280,9 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
 
 
 def export_pdf(analyses: list[dict[str, Any]], glossary: list[dict[str, Any]], path: str) -> str:
+    r = _designed()
+    if r:
+        return r.export_pdf(analyses, glossary, path)
     doc = _doc(path, "export")
     s: list[Any] = [H("أرشيف محاضرات الدبلومة"), P(f"عدد المحاضرات: {len(analyses)}")]
     for a in sorted(analyses, key=lambda x: (x.get("person", ""), x.get("date", ""))):

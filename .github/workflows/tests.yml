@@ -15,7 +15,7 @@ jobs:
           python-version: "3.12"
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q ffmpeg tesseract-ocr tesseract-ocr-ara espeak-ng fonts-dejavu-core > /dev/null
+          sudo apt-get install -y -q ffmpeg tesseract-ocr tesseract-ocr-ara espeak-ng fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji libpango-1.0-0 libpangoft2-1.0-0 > /dev/null
       - run: pip install -q -r pipeline/requirements-dev.txt
       - run: python -m pytest -q pipeline/tests
       - uses: actions/setup-node@v4

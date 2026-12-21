@@ -110,3 +110,17 @@ def test_pdf_with_arabic_renders(tmp_path):
     assert os.path.getsize(out) > 2000
     from pypdf import PdfReader
     assert len(PdfReader(out).pages) >= 2
+
+
+def test_designed_pdf_keeps_formulas_and_short_note(tmp_path):
+    from rlt import report
+    assert "<code>=VLOOKUP(A2, T, 2, FALSE)</code>" in report.e("=VLOOKUP(A2, T, 2, FALSE) يعني")
+    assert 'class="ltr">FALSE</span>' in report.e("اكتب FALSE هنا")
+    a = {"title": "Lookups", "person": "Eng X", "role": "lecturer", "duration_sec": 3600, "status": "full",
+         "summary": "ملخص بسيط", "timeline": [{"start": "00:00", "end": "05:00", "title": "مقدمة", "importance": "high"}],
+         "topics": [{"name": "VLOOKUP", "start": "00:00", "end": "05:00", "explain": "شرح", "example": "=SUM(A1:A3)"}],
+         "tasks": [{"text": "تاسك", "time": "04:00", "deadline": "السبت"}], "terms": [{"term": "Lookup", "meaning": "بحث"}]}
+    out = pdf.lesson_pdf(a, [], str(tmp_path / "b.pdf"))
+    assert os.path.getsize(out) > 5000
+    note = brief.lesson_note(a)
+    assert "PDF" in note and len(note) < 400

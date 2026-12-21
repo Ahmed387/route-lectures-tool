@@ -100,7 +100,11 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                 analyses[lid] = stored
                 log(f"lesson {n}: using stored analysis")
                 if lesson.get("send_brief"):
-                    tg.send(brief.lesson_brief(stored))
+                    tg.send(brief.lesson_note(stored))
+                    wd0 = os.path.join(cfg.workdir, f"s{n}")
+                    os.makedirs(wd0, exist_ok=True)
+                    p = pdf.lesson_pdf(stored, [], os.path.join(wd0, f"{lid}.pdf"), cfg.pdf_max_shots)
+                    tg.send_file(p, f"بريف: {lesson.get('person')} – {lesson.get('title')}")
                 summary["lessons"].append(_lesson_summary(stored, cached=True))
                 continue
             tg.send(f"⏳ بحلل: <b>{esc(lesson.get('person'))} – {esc(lesson.get('title'))}</b> ({n}/{len(job['lessons'])})")
@@ -114,9 +118,9 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             analyses[lid] = a
             summary["lessons"].append(_lesson_summary(a))
             if lesson.get("send_brief", True):
-                tg.send(brief.lesson_brief(a))
                 p = pdf.lesson_pdf(a, shots, os.path.join(wd, f"{lid}.pdf"), cfg.pdf_max_shots)
-                tg.send_file(p, f"المحاضرة كاملة: {lesson.get('person')} – {lesson.get('title')}")
+                tg.send(brief.lesson_note(a))
+                tg.send_file(p, f"بريف: {lesson.get('person')} – {lesson.get('title')}")
                 if cfg.store_pdf_in_drive:
                     with open(p, "rb") as fh:
                         drive.upload(results, f"lecture_{lid}.pdf", fh.read(), "application/pdf")
@@ -130,9 +134,9 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                 c = compare(chain, base, others, cmp_spec.get("topic", ""))
                 c["job_id"] = job_id
                 drive.upload_json(results, f"compare_{job_id}.json", c)
-                tg.send(brief.compare_brief(c, analyses))
                 p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"compare_{job_id}.pdf"))
-                tg.send_file(p, "تفاصيل المقارنة")
+                tg.send(brief.compare_note(c, analyses))
+                tg.send_file(p, "المقارنة كاملة")
                 if cfg.store_pdf_in_drive:
                     with open(p, "rb") as fh:
                         drive.upload(results, f"compare_{job_id}.pdf", fh.read(), "application/pdf")

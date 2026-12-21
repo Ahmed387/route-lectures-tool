@@ -57,7 +57,8 @@ def _norm_point(p: dict[str, Any], a: float, b: float) -> dict[str, Any] | None:
     imp = str(p.get("importance", "medium")).lower()
     if imp not in ("high", "medium", "low"):
         imp = "medium"
-    return {"start": s, "end": e, "title": title, "subpoints": subs[:8], "importance": imp}
+    return {"start": s, "end": e, "title": title, "subpoints": subs[:8], "importance": imp,
+            "explain": str(p.get("explain") or "").strip(), "example": str(p.get("example") or "").strip()}
 
 
 def _norm_list(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -196,7 +197,10 @@ def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames:
         if isinstance(t, dict) and (t.get("name") or t.get("title")):
             topics.append({"name": str(t.get("name") or t.get("title")),
                            "start": fmt_ts(parse_ts(t.get("start", 0))), "end": fmt_ts(parse_ts(t.get("end", 0))),
-                           "subpoints": [str(x) for x in (t.get("subpoints") or [])][:8]})
+                           "subpoints": [str(x) for x in (t.get("subpoints") or [])][:8],
+                           "explain": str(t.get("explain") or "").strip(),
+                           "example": str(t.get("example") or "").strip(),
+                           "tip": str(t.get("tip") or "").strip()})
     track = str(red.get("track") or "").strip() or guess_track(all_text)
     sources = sorted({c["source"] for c in chunks} | {red_src})
     status = "full" if "extractive" not in sources else ("partial" if used_ai else "no_ai")

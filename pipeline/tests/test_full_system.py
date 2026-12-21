@@ -68,7 +68,7 @@ def test_bot_and_pipeline_together(tmp_path):
         assert {f"analysis_{info['lesA']}.json", f"analysis_{info['lesB']}.json",
                 f"compare_{job_id}.json", "glossary.json", "state.json"} <= names
         pipe = [t for t in s["tg"] if t["method"] in ("sendMessage", "sendDocument") and t.get("chat") == info["owner"]]
-        assert any("اللي محاضرك مقالوش" in (t.get("text") or "") for t in pipe)
+        assert any("مقارنة" in (t.get("text") or "") and "PDF" in (t.get("text") or "") for t in pipe)
         assert sum(1 for t in pipe if t["method"] == "sendDocument" and t.get("pdf")) == 2  # his lecture + comparison
         assert any(r[2] == "Excel Lookups" and r[4] == "اتحللت" for r in s["sheets"][-1])
         # no video ever written to Drive by the tool

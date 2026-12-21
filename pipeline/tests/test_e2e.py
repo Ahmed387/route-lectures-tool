@@ -86,7 +86,7 @@ def test_full_job_with_fallbacks(world):
     msgs = [m for m in st.telegram if m["method"] == "sendMessage"]
     docs = [m for m in st.telegram if m["method"] == "sendDocument"]
     assert all(m["chat_id"] == "777" for m in msgs)
-    assert any("اللي محاضرك مقالوش" in m["text"] for m in msgs)
+    assert any("مقارنة" in m["text"] and "PDF" in m["text"] for m in msgs)
     assert len(docs) == 3 and all(d["is_pdf"] for d in docs)
     assert st.done and st.done[-1]["result"]["providers"] == {"mistral": len(called) - called.count("gemini")
                                                               - called.count("groq") - called.count("groq-asr")}

@@ -108,3 +108,29 @@ def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
         L += [f"• {lab(w.get('lesson'))}، {mins(w.get('start', '0'), w.get('end', '0'))}: {esc(w.get('why'))}"
               for w in c["watch_list"][:8]]
     return "\n".join(L)
+
+
+def lesson_note(a: dict[str, Any]) -> str:
+    """Short Telegram line that goes with the lecture PDF (the PDF holds the whole brief)."""
+    dur = a.get("duration_sec", 0)
+    h, m = divmod(int(dur // 60), 60)
+    L = [f"📘 <b>{esc(a.get('title'))}</b>",
+         f"👤 {esc(a.get('person'))} ({ROLE.get(a.get('role'), a.get('role', ''))}) | ⏱ {h}:{m:02d}"
+         + (f" | {esc(a.get('track'))}" if a.get("track") else "")]
+    if a.get("status") and a.get("status") != "full":
+        L.append(STATUS.get(a.get("status"), ""))
+    n_tasks = len(a.get("tasks") or [])
+    L.append("البريف كامل بالشرح المبسط والخط الزمني في الـ PDF 👇"
+             + (f"\n📝 فيه {n_tasks} تاسك مطلوب." if n_tasks else ""))
+    return "\n".join(L)
+
+
+def compare_note(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
+    topic = c.get("topic") or "المحاضرات المختارة"
+    miss = len(c.get("missing_from_mine") or [])
+    L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
+         ("❗ فيه " + str(miss) + " نقطة محاضرك مقالهاش") if miss else "👌 مفيش حاجة مهمة ناقصة عند محاضرك"]
+    if c.get("source") == "extractive":
+        L.append("⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.")
+    L.append("التفاصيل كلها في الـ PDF 👇")
+    return "\n".join(L)
