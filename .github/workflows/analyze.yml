@@ -1,0 +1,61 @@
+# Runs one job that the Telegram bot (Apps Script) asked for.
+# The only input is a random job id: lesson names, files and results never
+# appear here, because logs of a public repository are public.
+name: analyze
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job id from the bot"
+        required: true
+
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: System tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg tesseract-ocr tesseract-ocr-ara fonts-dejavu-core > /dev/null
+
+      - name: Python packages
+        run: pip install -q -r pipeline/requirements.txt
+
+      - name: Cache Whisper model (used only if Groq is busy)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ vars.RLT_WHISPER_MODEL || 'small' }}
+
+      - name: Run job
+        working-directory: pipeline
+        env:
+          RLT_WEBAPP_URL: ${{ secrets.RLT_WEBAPP_URL }}
+          RLT_PIPELINE_SECRET: ${{ secrets.RLT_PIPELINE_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RLT_ALLOW_OLLAMA_INSTALL: "1"
+          RLT_WHISPER_MODEL: ${{ vars.RLT_WHISPER_MODEL || 'small' }}
+          RLT_LANGUAGE: ${{ vars.RLT_LANGUAGE || 'ar' }}
+          RLT_STORE_PDF_IN_DRIVE: ${{ vars.RLT_STORE_PDF_IN_DRIVE || '1' }}
+        run: python -m rlt job "${{ inputs.job_id }}"

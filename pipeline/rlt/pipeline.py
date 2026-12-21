@@ -1,0 +1,186 @@
+"""Run one job from the bot: analyze lessons (once each), compare, deliver."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+from typing import Any
+
+from . import brief, media, pdf, vision
+from .analyze import analyze_lesson
+from .bridge import Bridge
+from .compare import compare
+from .config import Config
+from .docs import any_text
+from .drive import GOOGLE_DOC, GOOGLE_SLIDES, Drive
+from .llm import Chain
+from .telegram import Telegram, esc
+from .transcribe import transcribe
+from .util import log
+
+DOC_EXT = {"application/pdf": ".pdf",
+           "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+           "text/plain": ".txt"}
+
+
+def process_media(cfg: Config, chain: Chain, lesson: dict[str, Any], video: str, doc_paths: list[str],
+                  workdir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Everything after the files are on local disk. Returns (analysis, screenshots)."""
+    total = media.duration(video)
+    chunks = media.audio_chunks(video, os.path.join(workdir, "audio"), cfg.chunk_seconds)
+    tr = transcribe(cfg, chunks)
+    frames = []
+    if media.has_video(video):
+        times = media.keyframe_times(video, min_gap=cfg.keyframe_min_gap, max_gap=cfg.keyframe_max_gap,
+                                     limit=cfg.max_keyframes)
+        frames = vision.dedupe(vision.ocr_frames(media.grab_frames(video, times, os.path.join(workdir, "frames"))))
+    docs_text = "\n".join(t for t in (any_text(p) for p in doc_paths) if t)
+    a = analyze_lesson(chain, lesson, tr, frames, docs_text, total, cfg.chunk_seconds, cfg.images_per_chunk)
+    a["asr_engines"] = sorted(set(tr.engines))
+    shots = [{"t": f.t, "path": f.path} for f in frames]
+    return a, shots
+
+
+def _fetch_lesson_files(drive: Drive, lesson: dict[str, Any], workdir: str) -> tuple[str, list[str]]:
+    v = lesson["video"]
+    meta = drive.meta(v["id"])
+    if not meta.get("md5Checksum") and not meta.get("size"):
+        raise RuntimeError("video_not_ready")
+    ext = os.path.splitext(meta.get("name", ""))[1] or ".mp4"
+    video = drive.download(v["id"], os.path.join(workdir, "video" + ext),
+                           int(meta["size"]) if meta.get("size") else None)
+    docs = []
+    for i, d in enumerate(lesson.get("docs", [])):
+        mt = d.get("mimeType", "")
+        try:
+            if mt in (GOOGLE_SLIDES, GOOGLE_DOC):
+                docs.append(drive.export(d["id"], "application/pdf", os.path.join(workdir, f"doc{i}.pdf")))
+            elif mt in DOC_EXT or os.path.splitext(d.get("name", ""))[1].lower() in (".pdf", ".pptx", ".txt"):
+                ext = DOC_EXT.get(mt) or os.path.splitext(d["name"])[1].lower()
+                docs.append(drive.download(d["id"], os.path.join(workdir, f"doc{i}{ext}")))
+        except Exception as e:  # noqa: BLE001
+            log(f"doc {i} skipped ({type(e).__name__})")
+    return video, docs
+
+
+def _merge_glossary(old: list[dict[str, Any]] | None, analyses: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = {g["term"].lower(): g for g in (old or []) if g.get("term")}
+    for a in analyses:
+        for t in a.get("terms", []):
+            k = t["term"].lower()
+            if k not in out or (not out[k].get("meaning") and t.get("meaning")):
+                out[k] = {"term": t["term"], "meaning": t.get("meaning", ""), "first_seen": a.get("lesson_id")}
+    return sorted(out.values(), key=lambda g: g["term"].lower())
+
+
+def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str, Any]:
+    bridge = bridge or Bridge(cfg)
+    job = bridge.job(job_id)
+    tg = Telegram(cfg, job["chat_id"])
+    drive = Drive(cfg.drive_api, bridge.token)
+    results = job["results_folder_id"]
+    chain = Chain(cfg)
+    kind = job.get("type", "analyze")
+    if "store_pdf" in job:  # the bot's setting wins over the repo variable
+        cfg.store_pdf_in_drive = bool(job["store_pdf"])
+    os.makedirs(cfg.workdir, exist_ok=True)
+    started = time.time()
+    summary: dict[str, Any] = {"lessons": [], "compare": None, "type": kind}
+    try:
+        if kind == "export_all":
+            return _export_all(cfg, drive, tg, results, summary)
+
+        analyses: dict[str, dict[str, Any]] = {}
+        for n, lesson in enumerate(job.get("lessons", []), 1):
+            lid = lesson["lesson_id"]
+            name = f"analysis_{lid}.json"
+            stored = None if job.get("force") else drive.read_json(results, name)
+            if stored and stored.get("status") == "full":
+                analyses[lid] = stored
+                log(f"lesson {n}: using stored analysis")
+                if lesson.get("send_brief"):
+                    tg.send(brief.lesson_brief(stored))
+                summary["lessons"].append(_lesson_summary(stored, cached=True))
+                continue
+            tg.send(f"⏳ بحلل: <b>{esc(lesson.get('person'))} – {esc(lesson.get('title'))}</b> ({n}/{len(job['lessons'])})")
+            wd = os.path.join(cfg.workdir, f"l{n}")
+            shutil.rmtree(wd, ignore_errors=True)
+            os.makedirs(wd)
+            video, docs = _fetch_lesson_files(drive, lesson, wd)
+            a, shots = process_media(cfg, chain, lesson, video, docs, wd)
+            os.remove(video)  # free runner disk; nothing is ever copied to his Drive
+            drive.upload_json(results, name, a)
+            analyses[lid] = a
+            summary["lessons"].append(_lesson_summary(a))
+            if lesson.get("send_brief", True):
+                tg.send(brief.lesson_brief(a))
+                p = pdf.lesson_pdf(a, shots, os.path.join(wd, f"{lid}.pdf"), cfg.pdf_max_shots)
+                tg.send_file(p, f"المحاضرة كاملة: {lesson.get('person')} – {lesson.get('title')}")
+                if cfg.store_pdf_in_drive:
+                    with open(p, "rb") as fh:
+                        drive.upload(results, f"lecture_{lid}.pdf", fh.read(), "application/pdf")
+            shutil.rmtree(os.path.join(wd, "audio"), ignore_errors=True)
+
+        cmp_spec = job.get("compare")
+        if cmp_spec:
+            base = [analyses[x] for x in cmp_spec.get("baseline", []) if x in analyses]
+            others = [analyses[x] for x in cmp_spec.get("others", []) if x in analyses]
+            if base and others:
+                c = compare(chain, base, others, cmp_spec.get("topic", ""))
+                c["job_id"] = job_id
+                drive.upload_json(results, f"compare_{job_id}.json", c)
+                tg.send(brief.compare_brief(c, analyses))
+                p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"compare_{job_id}.pdf"))
+                tg.send_file(p, "تفاصيل المقارنة")
+                if cfg.store_pdf_in_drive:
+                    with open(p, "rb") as fh:
+                        drive.upload(results, f"compare_{job_id}.pdf", fh.read(), "application/pdf")
+                summary["compare"] = {"source": c["source"], "missing": len(c["missing_from_mine"]),
+                                      "same_track": c.get("same_track", True)}
+            else:
+                tg.send("⚠️ المقارنة محتاجة محاضرة من محاضرك ومحاضرة تانية على الأقل.")
+
+        if analyses:
+            old = drive.read_json(results, "glossary.json")
+            drive.upload_json(results, "glossary.json", _merge_glossary(old, list(analyses.values())))
+
+        statuses = {a.get("status") for a in analyses.values()}
+        if chain.used == {} and chain.errors:
+            tg.send("🚨 <b>كل خدمات الذكاء الاصطناعي فشلت في التشغيلة دي.</b>\n"
+                    "النتيجة اتعملت بطريقة مبسطة. اتأكد من المفاتيح أو جرب تاني بعد شوية من «⚙️ الإعدادات ← إعادة تحليل».")
+        elif statuses - {"full"}:
+            tg.send("⚠️ جزء من التحليل اتعمل من غير ذكاء اصطناعي (الخدمات كانت مشغولة). تقدر تعيد تحليل المحاضرة بعدين.")
+        summary["providers"] = dict(chain.used)
+        summary["minutes"] = round((time.time() - started) / 60, 1)
+        bridge.done(job_id, summary)
+        return summary
+    except Exception as e:
+        code = type(e).__name__ + (f": {e}" if isinstance(e, RuntimeError) and len(str(e)) < 60 else "")
+        log(f"job failed: {code}")
+        tg.send(f"❌ التشغيلة وقفت ({esc(code)}). مفيش حاجة اتمسحت؛ تقدر تعيدها من البوت.")
+        bridge.fail(job_id, code)
+        raise
+
+
+def _lesson_summary(a: dict[str, Any], cached: bool = False) -> dict[str, Any]:
+    return {"lesson_id": a["lesson_id"], "status": a.get("status"), "track": a.get("track"),
+            "topics": [t["name"] for t in a.get("topics", [])][:15] or [p["title"] for p in a.get("timeline", [])][:15],
+            "tasks": len(a.get("tasks", [])), "cached": cached}
+
+
+def _export_all(cfg: Config, drive: Drive, tg: Telegram, results: str, summary: dict[str, Any]) -> dict[str, Any]:
+    analyses = []
+    for f in drive.children(results):
+        if f["name"].startswith("analysis_") and f["name"].endswith(".json"):
+            a = drive.read_json(results, f["name"])
+            if a:
+                analyses.append(a)
+    glossary = drive.read_json(results, "glossary.json") or []
+    p = pdf.export_pdf(analyses, glossary, os.path.join(cfg.workdir, "export_all.pdf"))
+    tg.send(f"📦 الأرشيف كله: {len(analyses)} محاضرة و{len(glossary)} مصطلح.")
+    tg.send_file(p, "أرشيف الدبلومة")
+    with open(p, "rb") as fh:
+        drive.upload(results, "export_all.pdf", fh.read(), "application/pdf")
+    summary["exported"] = len(analyses)
+    return summary

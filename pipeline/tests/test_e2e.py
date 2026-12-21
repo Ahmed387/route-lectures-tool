@@ -1,0 +1,134 @@
+"""End-to-end: a real job, run exactly like GitHub Actions runs it, against local fakes.
+
+Checks: token from the bridge (through a 302 like Apps Script), Drive listing and
+streaming download, ASR fallback (Groq 429 -> PocketSphinx), AI fallback
+(Gemini 429 -> Groq 500 -> Mistral OK), stored analyses, comparison, PDFs and
+Telegram messages, and that a second run reuses stored analyses.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+import fake_services as fs
+from make_test_lectures import build
+
+HERE = os.path.dirname(__file__)
+PKG = os.path.join(HERE, "..")
+FOLDER = "application/vnd.google-apps.folder"
+
+needs_tools = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("espeak-ng")),
+                                 reason="ffmpeg/espeak-ng missing")
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    fx = str(tmp_path_factory.mktemp("fx"))
+    vids = build(fx)
+    st = fs.FakeState()
+    root = st.add("Materials_C10", FOLDER)
+    lessons = []
+    for key, person in (("lecA", "Eng Test Alpha"), ("lecB", "Eng Test Beta")):
+        eng = st.add(person, FOLDER, root)
+        les = st.add("Lookups Session", FOLDER, eng)
+        with open(vids[key], "rb") as fh:
+            vid = st.add("Lookups.mp4", "video/mp4", les, fh.read())
+        with open(os.path.join(fx, f"{key}_slides.pdf"), "rb") as fh:
+            doc = st.add("Lookups.pdf", "application/pdf", les, fh.read())
+        lessons.append({"lesson_id": les, "title": "Lookups Session", "person": person,
+                        "role": "lecturer", "is_mine": key == "lecA", "date": "2026-12-19",
+                        "video": {"id": vid, "name": "Lookups.mp4"},
+                        "docs": [{"id": doc, "name": "Lookups.pdf", "mimeType": "application/pdf"}]})
+    results = st.add("Route_Lectures_Results", FOLDER)
+    st.jobs["J1"] = {"job_id": "J1", "type": "analyze", "chat_id": 777, "results_folder_id": results,
+                     "lessons": lessons,
+                     "compare": {"baseline": [lessons[0]["lesson_id"]], "others": [lessons[1]["lesson_id"]],
+                                 "topic": "Lookup functions"}}
+    st.jobs["J2"] = dict(st.jobs["J1"], job_id="J2")
+    st.jobs["J3"] = {"job_id": "J3", "type": "export_all", "chat_id": 777, "results_folder_id": results}
+    srv, base = fs.start(st)
+    yield st, base, results, lessons
+    srv.shutdown()
+
+
+def run(base, st, job, extra=None, workdir="/tmp/rlt-e2e-work"):
+    env = fs.env_for(base, st, {"RLT_WORKDIR": workdir, "RLT_QUOTA_WAIT": "0", **(extra or {})})
+    return subprocess.run([sys.executable, "-m", "rlt", "job", job], cwd=PKG, env=env,
+                          capture_output=True, text=True, timeout=900)
+
+
+@needs_tools
+def test_full_job_with_fallbacks(world):
+    st, base, results, lessons = world
+    st.llm_modes = {"gemini": 429, "groq": 500}
+    p = run(base, st, "J1")
+    assert p.returncode == 0, p.stderr[-3000:]
+    # logs must not leak lecture content (public repo)
+    assert "vlookup" not in p.stderr.lower() and "Eng Test" not in p.stderr
+    names = {f["name"]: f for f in st.files.values() if results in f["parents"]}
+    for l in lessons:
+        a = json.loads(names[f"analysis_{l['lesson_id']}.json"]["data"])
+        assert a["status"] == "full", a["sources"]
+        assert a["sources"] == ["mistral"]
+        assert a["asr_engines"] == ["sphinx"]
+        assert a["timeline"] and a["transcript"] and a["keyframes"]
+    c = json.loads(names["compare_J1.json"]["data"])
+    missing = " ".join(m["point"] for m in c["missing_from_mine"]).upper()
+    assert "XLOOKUP" in missing and "IFERROR" in missing
+    assert "glossary.json" in names and "compare_J1.pdf" in names
+    # fallback order really happened
+    called = [n for n, _ in st.llm_calls]
+    assert called.index("gemini") < called.index("groq") < called.index("mistral")
+    assert ("groq-asr", 429) in st.llm_calls
+    msgs = [m for m in st.telegram if m["method"] == "sendMessage"]
+    docs = [m for m in st.telegram if m["method"] == "sendDocument"]
+    assert all(m["chat_id"] == "777" for m in msgs)
+    assert any("اللي محاضرك مقالوش" in m["text"] for m in msgs)
+    assert len(docs) == 3 and all(d["is_pdf"] for d in docs)
+    assert st.done and st.done[-1]["result"]["providers"] == {"mistral": len(called) - called.count("gemini")
+                                                              - called.count("groq") - called.count("groq-asr")}
+
+
+@needs_tools
+def test_second_job_reuses_stored_analysis(world):
+    st, base, results, lessons = world
+    before = len(st.llm_calls)
+    st.llm_modes = {}
+    p = run(base, st, "J2")
+    assert p.returncode == 0, p.stderr[-3000:]
+    new = st.llm_calls[before:]
+    assert len(new) == 1 and new[0][0] == "gemini"   # only the comparison call
+    assert all(l["cached"] for l in st.done[-1]["result"]["lessons"])
+
+
+@needs_tools
+def test_all_ai_down_still_delivers_and_alerts(world):
+    st, base, results, lessons = world
+    st.llm_modes = {"gemini": 503, "groq": 503, "mistral": 503}
+    st.jobs["J4"] = dict(st.jobs["J1"], job_id="J4", force=True,
+                         lessons=[st.jobs["J1"]["lessons"][0]], compare=None)
+    n = len(st.telegram)
+    p = run(base, st, "J4")
+    assert p.returncode == 0, p.stderr[-3000:]
+    texts = [m.get("text", "") for m in st.telegram[n:]]
+    assert any("كل خدمات الذكاء الاصطناعي فشلت" in t for t in texts)
+
+
+@needs_tools
+def test_export_all(world):
+    st, base, results, lessons = world
+    n = len(st.telegram)
+    p = run(base, st, "J3")
+    assert p.returncode == 0, p.stderr[-3000:]
+    assert any(m["method"] == "sendDocument" for m in st.telegram[n:])
+
+
+def test_wrong_secret_is_refused(world):
+    st, base, results, lessons = world
+    done, tg = len(st.done), len(st.telegram)
+    p = run(base, st, "J1", {"RLT_PIPELINE_SECRET": "wrong"})
+    assert p.returncode != 0
+    assert len(st.done) == done and len(st.telegram) == tg   # nothing ran, nothing was sent

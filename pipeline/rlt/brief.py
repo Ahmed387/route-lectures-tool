@@ -1,0 +1,110 @@
+"""Telegram text briefs (HTML)."""
+from __future__ import annotations
+
+from typing import Any
+
+from .telegram import esc
+from .util import fmt_ts, parse_ts
+
+ROLE = {"lecturer": "محاضر", "mentor": "منتور"}
+STATUS = {"full": "✅ تحليل كامل", "partial": "⚠️ جزء من التحليل اتعمل من غير ذكاء اصطناعي",
+          "no_ai": "⚠️ تحليل مبسط من غير ذكاء اصطناعي (كل الخدمات كانت واقفة)"}
+
+
+def mins(a: str, b: str) -> str:
+    """Minute range. ASCII '-' keeps the numbers in order inside right-to-left text."""
+    sa, sb = parse_ts(a), parse_ts(b)
+    if sb - sa < 120:
+        return f"{fmt_ts(sa)}-{fmt_ts(sb)}"
+    return f"د {int(sa // 60)}-{int(round(sb / 60))}"
+
+
+def label(a: dict[str, Any]) -> str:
+    return f"{a.get('person', '')} – {a.get('title', '')}"
+
+
+def lesson_brief(a: dict[str, Any]) -> str:
+    dur = a.get("duration_sec", 0)
+    h, m = divmod(int(dur // 60), 60)
+    L = [f"📘 <b>{esc(a.get('title'))}</b>",
+         f"👤 {esc(a.get('person'))} ({ROLE.get(a.get('role'), a.get('role', ''))}) | ⏱ {h}:{m:02d} | {esc(a.get('track'))}",
+         STATUS.get(a.get("status"), ""), ""]
+    if a.get("summary"):
+        L += ["<b>الخلاصة</b>", esc(a["summary"]), ""]
+    L.append("<b>الخط الزمني (اتفرج على إيه وفين)</b>")
+    for p in a.get("timeline", []):
+        star = "⭐ " if p.get("importance") == "high" else ""
+        L.append(f"• <b>{mins(p['start'], p['end'])}</b>: {star}{esc(p['title'])}")
+        for s in p.get("subpoints", [])[:4]:
+            L.append(f"   ◦ {esc(s)}")
+    if a.get("tasks"):
+        L += ["", "<b>📝 التاسكات</b>"]
+        for t in a["tasks"]:
+            dl = f" (التسليم: {esc(t['deadline'])})" if t.get("deadline") else ""
+            L.append(f"• {esc(t['text'])}{dl} — د {int(parse_ts(t.get('time', 0)) // 60)}")
+    if a.get("screen_only"):
+        L += ["", "<b>👀 اتعرض على الشاشة ومتشرحش بالكلام</b>"]
+        L += [f"• د {int(parse_ts(x.get('time', 0)) // 60)}: {esc(x['text'])}" for x in a["screen_only"][:8]]
+    if a.get("said_only"):
+        L += ["", "<b>🎧 اتشرح بالكلام بس (مفيش حاجة على الشاشة)</b>"]
+        L += [f"• د {int(parse_ts(x.get('time', 0)) // 60)}: {esc(x['text'])}" for x in a["said_only"][:8]]
+    if a.get("terms"):
+        L += ["", "<b>📚 مصطلحات</b>"]
+        L += [f"• <code>{esc(t['term'])}</code> {('— ' + esc(t['meaning'])) if t.get('meaning') else ''}"
+              for t in a["terms"][:12]]
+    return "\n".join(L)
+
+
+def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
+    def lab(lid: str) -> str:
+        a = lessons.get(lid)
+        return esc(label(a)) if a else esc(lid)
+    topic = c.get("topic") or "المحاضرات المختارة"
+    L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
+         "محاضرك: " + "، ".join(lab(x) for x in c.get("baseline", [])),
+         "قصاده: " + "، ".join(lab(x) for x in c.get("others", [])), ""]
+    if c.get("source") == "extractive":
+        L += ["⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.", ""]
+    if not c.get("same_track", True):
+        L += ["ℹ️ <b>المحاضرات دي بتشرح مسارات مختلفة</b>، فكل مسار متلخص لوحده:"]
+        for t in c.get("tracks", []):
+            L.append(f"• <b>{esc(t.get('track'))}</b>: {', '.join(lab(x) for x in t.get('lessons', []))}"
+                     + (f" — {esc(t['summary'])}" if t.get("summary") else ""))
+        L.append("")
+    L.append("<b>❗ اللي محاضرك مقالوش والباقيين قالوه</b>")
+    if c.get("missing_from_mine"):
+        for m in c["missing_from_mine"]:
+            star = "⭐ " if m.get("importance") == "high" else ""
+            L.append(f"• {star}{esc(m.get('point'))}\n   ↳ {lab(m.get('from_lesson'))}، {mins(m.get('start', '0'), m.get('end', '0'))}")
+    else:
+        L.append("• مفيش حاجة مهمة ناقصة 👌")
+    if c.get("only_in_mine"):
+        L += ["", "<b>➕ محاضرك شرحه وهما لأ</b>"]
+        L += [f"• {esc(m.get('point'))}" for m in c["only_in_mine"][:8]]
+    if c.get("explained_differently"):
+        L += ["", "<b>🔀 اتشرح بطريقة مختلفة</b>"]
+        L += [f"• {esc(m.get('point'))}: {esc(m.get('difference'))}" for m in c["explained_differently"][:8]]
+    tasks = c.get("tasks", {})
+    if tasks.get("required") or tasks.get("practice"):
+        L += ["", "<b>📝 التاسكات المطلوبة منك (من محاضرك)</b>"]
+        L += [f"• {esc(t.get('text'))}" + (f" (التسليم: {esc(t['deadline'])})" if t.get("deadline") else "")
+              for t in tasks.get("required", [])] or ["• مفيش"]
+        if tasks.get("practice"):
+            L += ["<b>🏋️ للتدريب بس (من الباقيين)</b>"]
+            for t in tasks["practice"]:
+                flag = " ⚠️ مختلف عن المطلوب منك" if t.get("differs") else ""
+                L.append(f"• {esc(t.get('text'))} — {lab(t.get('lesson'))}{flag}")
+    v = c.get("verdict") or {}
+    if v:
+        L += ["", "<b>🏁 الحكم</b>"]
+        if v.get("fuller"):
+            L.append(f"• الأشمل: {lab(v['fuller'])}")
+        if v.get("clearer"):
+            L.append(f"• الأبسط والأوضح: {lab(v['clearer'])}")
+        if v.get("why"):
+            L.append(f"• ليه: {esc(v['why'])}")
+    if c.get("watch_list"):
+        L += ["", "<b>▶️ اتفرج على دول</b>"]
+        L += [f"• {lab(w.get('lesson'))}، {mins(w.get('start', '0'), w.get('end', '0'))}: {esc(w.get('why'))}"
+              for w in c["watch_list"][:8]]
+    return "\n".join(L)

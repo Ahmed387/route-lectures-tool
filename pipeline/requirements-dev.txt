@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+pocketsphinx>=5
+pypdfium2>=4

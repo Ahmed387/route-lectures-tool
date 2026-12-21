@@ -1,0 +1,24 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg tesseract-ocr tesseract-ocr-ara espeak-ng fonts-dejavu-core > /dev/null
+      - run: pip install -q -r pipeline/requirements-dev.txt
+      - run: python -m pytest -q pipeline/tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: node apps_script/tests/run_tests.js
