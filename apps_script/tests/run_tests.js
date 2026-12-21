@@ -79,6 +79,28 @@ function paired() {
 }
 
 // ------------------------------------------------------------------ tests
+test('old uploads are ready right after setup; tapping a lesson still uploading explains why', () => {
+  const W = world();
+  const old = new Date(Date.now() - 2 * 86400000).toISOString();
+  Object.values(W.files).filter(f => /video/.test(f.mimeType)).forEach(f => { f.modifiedTime = old; });
+  const fresh = W.addFile('Fresh upload', W.FOLDER, W.eng['Eng Hamdy Saied']);
+  W.addFile('Fresh upload.mp4', 'video/mp4', fresh, { size: 500000000 });
+  W.ctx.setupAll();
+  const st = state(W);
+  assert.strictEqual(Object.values(st.lessons).filter(l => l.ready).length, 5, 'old videos ready at once');
+  assert(!st.lessons[fresh].ready, 'a video changed minutes ago waits');
+  msg(W, OWNER, '/start ' + W.props.PAIR_CODE);
+  press(W, 'ml:' + W.eng['Eng Hamdy Saied']);
+  press(W, 'mm:' + W.eng['Eng Abdullah Nabil']);
+  press(W, 'rdone');
+  press(W, 'brief');
+  const n = W.tg.length;
+  press(W, 't:' + fresh);
+  const ans = W.tg.slice(n).find(x => x.method === 'answerCallbackQuery');
+  assert(ans && /لسه بيترفع/.test(ans.body.text), 'tap on a not-ready lesson gets a note');
+  assert.deepStrictEqual(state(W).session.sel, []);
+});
+
 test('setup refuses to run without the keys he must type', () => {
   const W = makeWorld();
   assert.throws(() => W.ctx.setupAll(), /TELEGRAM_BOT_TOKEN/);
@@ -153,7 +175,8 @@ test('videos still uploading are not offered; once stable he gets one alert with
   const v = W.addFile('Pivot.mp4', 'video/mp4', f, { size: 1000 });
   W.ctx.timerScan();
   assert(!state(W).lessons[f].ready);
-  W.files[v].size = 5000; W.clockOffset += 25 * 60000; // still growing
+  W.clockOffset += 25 * 60000; // still growing: Drive bumps modifiedTime when the file changes
+  W.files[v].size = 5000; W.files[v].modifiedTime = new Date(Date.now() + W.clockOffset).toISOString();
   W.ctx.timerScan();
   assert(!state(W).lessons[f].ready, 'size changed, must wait again');
   const before = W.tg.length;

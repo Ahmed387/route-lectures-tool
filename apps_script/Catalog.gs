@@ -80,8 +80,12 @@ function updateLesson_(st, engId, folder, video, docs, now) {
       l.status = 'new'; l.alerted = false;
     }
   }
+  // Stable = Drive says the file hasn't changed for STABLE_MINUTES (old uploads are ready at once),
+  // or we've seen the same size for that long (covers files whose modifiedTime is missing or odd).
   const stableFor = (now - new Date(l.stableSince)) / 60000;
-  l.ready = !!(video.md5Checksum && Number(video.size || 0) > 0 && stableFor >= CFG.STABLE_MINUTES);
+  const untouchedFor = video.modifiedTime ? (now - new Date(video.modifiedTime)) / 60000 : 0;
+  l.ready = !!(video.md5Checksum && Number(video.size || 0) > 0 &&
+    (untouchedFor >= CFG.STABLE_MINUTES || stableFor >= CFG.STABLE_MINUTES));
 }
 
 function engLessons_(st, engId) {

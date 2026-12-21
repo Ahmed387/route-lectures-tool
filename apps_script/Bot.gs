@@ -1,6 +1,7 @@
 /** Telegram bot: menus, choices with ☑️/⬜ buttons, and the flows agreed with Ahmed. */
 
 const PAGE_ = 20;
+let toast_ = ''; // short note shown on the tapped button (set while handling a callback)
 
 function handleUpdate_(update) {
   const msg = update.message;
@@ -23,8 +24,14 @@ function handleUpdate_(update) {
   if (String(chatId) !== String(st0.owner_chat_id)) return; // only Ahmed
 
   if (cb) {
-    tg_('answerCallbackQuery', { callback_query_id: cb.id });
-    return withState_(function (st) { onCallback_(st, chatId, cb.message.message_id, cb.data || ''); });
+    toast_ = '';
+    try {
+      return withState_(function (st) { onCallback_(st, chatId, cb.message.message_id, cb.data || ''); });
+    } finally {
+      // Answer the tap (stops the spinner); a short note shows when the tap couldn't do anything.
+      tg_('answerCallbackQuery', toast_ ? { callback_query_id: cb.id, text: toast_, show_alert: true }
+        : { callback_query_id: cb.id });
+    }
   }
   if (msg && msg.text) {
     return withState_(function (st) { onText_(st, chatId, msg.text.trim()); });
@@ -244,7 +251,10 @@ function toggle_(st, chatId, mid, id) {
   const s = st.session;
   if (!s) return mainMenu_(st, chatId, mid);
   const l = st.lessons[id];
-  if (l && !l.ready) return renderPick_(st, chatId, mid);
+  if (l && !l.ready) {
+    toast_ = '⏳ فيديو «' + l.title + '» لسه بيترفع أو حجمه بيتغير. هنبهك أول ما يجهز.';
+    return;
+  }
   const i = s.sel.indexOf(id);
   if (i >= 0) s.sel.splice(i, 1); else s.sel.push(id);
   return renderPick_(st, chatId, mid);
