@@ -77,7 +77,7 @@
 6. من فوق اختار الدالة **setupAll** ← ▶️ **Run**. في الـ Execution log هتلاقي:
    - عدد المحاضرات اللي لقاها.
    - سطر فيه `/start` ورقم من 6 أرقام.
-7. ارجع لـ Script properties: هتلاقي `PIPELINE_SECRET` اتعمل لوحده. انسخه وحطه في GitHub Secret اسمه `RLT_PIPELINE_SECRET`، وحط الـ Web app URL في `RLT_WEBAPP_URL`.
+7. ارجع لـ Script properties: هتلاقي `PIPELINE_SECRET` اتعمل لوحده. انسخه وحطه في GitHub Secret اسمه `RLT_PIPELINE_SECRET`، وحط الـ Web app URL في `RLT_WEBAPP_URL`. (ينفع كمان تسميهم `PIPELINE_SECRET` و `WEBAPP_URL` من غير RLT_، الاتنين شغالين.)
 
 > لو عدلت الكود بعدين: **Deploy ← Manage deployments ← ✏️ ← Version: New version ← Deploy** (اللينك بيفضل زي ما هو).
 

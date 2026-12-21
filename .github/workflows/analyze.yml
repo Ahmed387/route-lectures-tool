@@ -44,8 +44,8 @@ jobs:
       - name: Run job
         working-directory: pipeline
         env:
-          RLT_WEBAPP_URL: ${{ secrets.RLT_WEBAPP_URL }}
-          RLT_PIPELINE_SECRET: ${{ secrets.RLT_PIPELINE_SECRET }}
+          RLT_WEBAPP_URL: ${{ secrets.RLT_WEBAPP_URL || secrets.WEBAPP_URL }}
+          RLT_PIPELINE_SECRET: ${{ secrets.RLT_PIPELINE_SECRET || secrets.PIPELINE_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
