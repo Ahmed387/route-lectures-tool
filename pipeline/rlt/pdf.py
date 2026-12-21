@@ -296,3 +296,18 @@ def export_pdf(analyses: list[dict[str, Any]], glossary: list[dict[str, Any]], p
         s += [B(f"{g['term']}: {g.get('meaning', '')}") for g in glossary]
     doc.build(s, onFirstPage=_footer, onLaterPages=_footer)
     return path
+
+
+def map_pdf(m: dict[str, Any], path: str) -> str:
+    """Who teaches what (one section per engineer)."""
+    r = _designed()
+    if r:
+        return r.map_pdf(m, path)
+    doc = _doc(path, "map")
+    s: list[Any] = [H("مين بيشرح إيه")]
+    for x in m.get("engineers", []):
+        s += [Spacer(1, 6), H2(f"{x.get('name', '')} ({x.get('role') or '-'})")]
+        for l in x.get("lessons", []):
+            s.append(B(f"{l.get('date', '')} {l.get('title', '')}: {'، '.join((l.get('topics') or [])[:5])}"))
+    doc.build(s, onFirstPage=_footer, onLaterPages=_footer)
+    return path

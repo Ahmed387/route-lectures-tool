@@ -134,3 +134,9 @@ def compare_note(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
         L.append("⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.")
     L.append("التفاصيل كلها في الـ PDF 👇")
     return "\n".join(L)
+
+
+def map_note(m: dict[str, Any]) -> str:
+    engs = m.get("engineers", [])
+    n = sum(len(x.get("lessons", [])) for x in engs)
+    return f"🗺 <b>مين بيشرح إيه</b>: {len(engs)} مهندس و{n} محاضرة. التفاصيل في الـ PDF."

@@ -70,6 +70,7 @@ tr { break-inside: avoid; }
 .badge { display: inline-block; border-radius: 10px; padding: 0 8px; font-size: 8.4pt; font-weight: bold; white-space: nowrap; }
 .badge.hi { background: #fee2e2; color: #b91c1c; } .badge.md { background: #fef3c7; color: #92400e; }
 .badge.lo { background: #e5e7eb; color: #4b5563; }
+.badge.ok { background: #dcfce7; color: #166534; }
 
 .card { border: 1px solid #dbe3ef; border-radius: 10px; margin-bottom: 10px; break-inside: avoid; overflow: hidden; }
 .card .hd { background: #f1f5f9; padding: 6px 12px; display: flex; justify-content: space-between; align-items: center; }
@@ -426,3 +427,43 @@ def export_pdf(analyses: list[dict[str, Any]], glossary: list[dict[str, Any]], p
         s.append(f"<div style='break-before: page'></div><section>{_h2('📚', 'قاموس المصطلحات')}"
                  f"<table><thead><tr><th style='width:30%'>المصطلح</th><th>معناه</th></tr></thead><tbody>{rows}</tbody></table></section>")
     return _render("".join(s), "export", path)
+
+
+# ---------------------------------------------------------------- who-teaches-what map
+
+STATUS = {"analyzed": ("اتحللت", "ok"), "partial": ("تحليل جزئي", "md"), "queued": ("بتتحلل", "md"),
+          "failed": ("فشلت", "hi"), "new": ("جديدة", "lo"), "uploading": ("لسه بتترفع", "lo")}
+
+
+def map_pdf(m: dict[str, Any], path: str) -> str:
+    """Who teaches what: one card per engineer, his lessons with date, status and main topics."""
+    engs = m.get("engineers", [])
+    lessons = sum(len(x.get("lessons", [])) for x in engs)
+    done = sum(1 for x in engs for l in x.get("lessons", []) if l.get("status") in ("analyzed", "partial"))
+    s = [_cover("الخريطة", "مين بيشرح إيه في الدبلومة",
+                [f"{len(engs)} مهندس", f"{lessons} محاضرة", f"{done} اتحللت"])]
+    mine = [x for x in engs if x.get("mine")]
+    if mine:
+        s.append("<div class='summary'>⭐ مرجعك: " + "، ".join(
+            f"<b>{e(x.get('name'))}</b> ({ROLE.get(x.get('role'), 'لسه متحددش')})" for x in mine)
+            + ". المقارنات بتتعمل على محاضراتهم.</div>")
+    for x in sorted(engs, key=lambda x: (not x.get("mine"), x.get("role") != "lecturer", x.get("name", ""))):
+        rows = []
+        for l in x.get("lessons", []):
+            st = l.get("status") if l.get("ready", True) else "uploading"
+            label, cls = STATUS.get(st or "new", STATUS["new"])
+            topics = "، ".join(e(t) for t in (l.get("topics") or [])[:5]) or "<span class='muted'>لسه مش معروفة</span>"
+            track = f"<div class='muted'>{e(l.get('track'))}</div>" if l.get("track") else ""
+            rows.append(f"<tr><td><span class='t'>{e(l.get('date', ''))}</span></td><td><b>{e(l.get('title'))}</b>{track}</td>"
+                        f"<td><span class='badge {cls}'>{label}</span></td><td>{topics}</td></tr>")
+        role = ROLE.get(x.get("role"), "لسه متحددش") + (" ⭐" if x.get("mine") else "")
+        body = (f"<table><thead><tr><th style='width:13%'>التاريخ</th><th style='width:30%'>المحاضرة</th>"
+                f"<th style='width:13%'>الحالة</th><th>أهم المواضيع</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+                if rows else "<div class='muted'>مفيش محاضرات فيها فيديو لسه.</div>")
+        nm = x.get("name") or "?"
+        nm = f"<span class='ltr'>{html.escape(nm)}</span>" if not re.search(r"[\u0600-\u06FF]", nm) else e(nm)
+        s.append(f"<div class='card' style='break-inside:auto'><div class='hd'><h3>{nm}</h3>"
+                 f"<span class='time'>{role} · {len(x.get('lessons', []))} محاضرة</span></div><div class='bd'>{body}</div></div>")
+    s.append("<div class='muted'>✅ اتحللت · 🟡 تحليل جزئي · ⚙️ بتتحلل · 🆕 جديدة. "
+             "اطلب بريف أي محاضرة من البوت، والتفاصيل الكاملة في شيت الخريطة في الدرايف.</div>")
+    return _render("".join(s), "map", path)

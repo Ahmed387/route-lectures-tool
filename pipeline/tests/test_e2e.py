@@ -49,6 +49,13 @@ def world(tmp_path_factory):
                                  "topic": "Lookup functions"}}
     st.jobs["J2"] = dict(st.jobs["J1"], job_id="J2")
     st.jobs["J3"] = {"job_id": "J3", "type": "export_all", "chat_id": 777, "results_folder_id": results}
+    st.jobs["J9"] = {"job_id": "J9", "type": "map", "chat_id": 777, "results_folder_id": results,
+                     "map": {"engineers": [
+                         {"name": "Eng Hamdy", "role": "lecturer", "mine": True, "lessons": [
+                             {"title": "Lookups Session", "date": "2026-12-19", "status": "analyzed", "ready": True,
+                              "topics": ["VLOOKUP", "XLOOKUP المقارنة"], "track": "Excel"}]},
+                         {"name": "Eng Omar", "role": "mentor", "mine": False, "lessons": [
+                             {"title": "Pivot Tables", "date": "2026-12-20", "status": "new", "ready": False}]}]}}
     srv, base = fs.start(st)
     yield st, base, results, lessons
     srv.shutdown()
@@ -124,6 +131,19 @@ def test_export_all(world):
     p = run(base, st, "J3")
     assert p.returncode == 0, p.stderr[-3000:]
     assert any(m["method"] == "sendDocument" for m in st.telegram[n:])
+    assert any(d.get("job_id") == "J3" for d in st.done)  # reported back, so the bot won't call it stuck
+
+
+@needs_tools
+def test_map_pdf(world):
+    st, base, results, lessons = world
+    n = len(st.telegram)
+    p = run(base, st, "J9")
+    assert p.returncode == 0, p.stderr[-3000:]
+    sent = st.telegram[n:]
+    assert any(m["method"] == "sendDocument" for m in sent)
+    assert any("مين بيشرح" in str(m) for m in sent)
+    assert any(d.get("job_id") == "J9" for d in st.done)
 
 
 def test_wrong_secret_is_refused(world):

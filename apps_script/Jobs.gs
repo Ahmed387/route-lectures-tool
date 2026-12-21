@@ -26,7 +26,7 @@ function startJob_(st, briefIds, compare, opts) {
   const all = [];
   (briefIds || []).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
   if (compare) compare.baseline.concat(compare.others).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
-  if (!all.length && opts.type !== 'export_all') return { ok: false, error: 'مفيش محاضرات متختارة.' };
+  if (!all.length && opts.type !== 'export_all' && opts.type !== 'map') return { ok: false, error: 'مفيش محاضرات متختارة.' };
   for (let i = 0; i < all.length; i++) {
     const l = st.lessons[all[i]];
     if (!l || !l.video) return { ok: false, error: 'فيه محاضرة من غير فيديو.' };
@@ -38,6 +38,7 @@ function startJob_(st, briefIds, compare, opts) {
     results_folder_id: st.results_id, force: !!opts.force, store_pdf: st.settings.store_pdf !== false,
     lessons: all.map(function (id) { return lessonSpec_(st, id, (briefIds || []).indexOf(id) >= 0); }),
     compare: compare || null };
+  if (opts.map) spec.map = opts.map;
   st.jobs[jobId] = { id: jobId, spec: spec, status: 'dispatched', created: new Date().toISOString() };
   all.forEach(function (id) {
     if (opts.force || ['analyzed', 'partial'].indexOf(st.lessons[id].status) < 0) st.lessons[id].status = 'queued';

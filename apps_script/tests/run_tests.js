@@ -308,6 +308,18 @@ test('export all, weekly heartbeat, and stuck job report', () => {
   assert.strictEqual(state(W).lessons[W.L['Eng Hamdy Saied|Excel Lookups']].status, 'failed');
 });
 
+test('the who-teaches-what map is sent as a PDF job with every engineer and lesson', () => {
+  const W = paired();
+  press(W, 'map');
+  const jobId = W.github.pop().body.inputs.job_id;
+  const spec = state(W).jobs[jobId].spec;
+  assert.strictEqual(spec.type, 'map');
+  assert(spec.map.engineers.length >= 2);
+  assert(spec.map.engineers.some(e => e.mine), 'my lecturer is marked');
+  assert(spec.map.engineers.some(e => e.lessons.some(l => /Lookups/.test(l.title))));
+  assert(/PDF/.test(lastText(W).text));
+});
+
 test('GitHub refusing the dispatch is reported and nothing stays queued', () => {
   const W = paired();
   W.githubCode = 401;

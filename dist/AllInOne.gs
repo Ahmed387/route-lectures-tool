@@ -556,7 +556,7 @@ function startJob_(st, briefIds, compare, opts) {
   const all = [];
   (briefIds || []).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
   if (compare) compare.baseline.concat(compare.others).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
-  if (!all.length && opts.type !== 'export_all') return { ok: false, error: 'مفيش محاضرات متختارة.' };
+  if (!all.length && opts.type !== 'export_all' && opts.type !== 'map') return { ok: false, error: 'مفيش محاضرات متختارة.' };
   for (let i = 0; i < all.length; i++) {
     const l = st.lessons[all[i]];
     if (!l || !l.video) return { ok: false, error: 'فيه محاضرة من غير فيديو.' };
@@ -568,6 +568,7 @@ function startJob_(st, briefIds, compare, opts) {
     results_folder_id: st.results_id, force: !!opts.force, store_pdf: st.settings.store_pdf !== false,
     lessons: all.map(function (id) { return lessonSpec_(st, id, (briefIds || []).indexOf(id) >= 0); }),
     compare: compare || null };
+  if (opts.map) spec.map = opts.map;
   st.jobs[jobId] = { id: jobId, spec: spec, status: 'dispatched', created: new Date().toISOString() };
   all.forEach(function (id) {
     if (opts.force || ['analyzed', 'partial'].indexOf(st.lessons[id].status) < 0) st.lessons[id].status = 'queued';
@@ -823,21 +824,23 @@ function askRoles_(st, chatId, mid) {
   return edit_(chatId, mid, 'علّم على <b>المنتورز</b> (الباقي هيتحسب محاضرين). تقدر تغيرها بعدين من الإعدادات:', rows);
 }
 
+function mapData_(st) {
+  return { engineers: Object.keys(st.engineers).map(function (id) {
+    const e = st.engineers[id];
+    return { name: e.name, role: e.role || '', mine: id === st.my_lecturer || id === st.my_mentor,
+      lessons: engLessons_(st, id).map(function (l) {
+        return { title: l.title, date: l.date ? fmtDate_(l.date) : '', status: l.status || 'new', ready: !!l.ready,
+          track: l.track || '', topics: (l.topics || []).slice(0, 5) };
+      }) };
+  }) };
+}
+
+/** The who-teaches-what map comes as a designed PDF (built on GitHub, like the briefs). */
 function showMap_(st, chatId, mid) {
-  const lines = ['🗺 <b>مين بيشرح إيه</b>'];
-  Object.keys(st.engineers).forEach(function (id) {
-    const ls = engLessons_(st, id);
-    const done = ls.filter(function (l) { return l.status === 'analyzed' || l.status === 'partial'; });
-    const tracks = {};
-    done.forEach(function (l) { if (l.track) tracks[l.track] = 1; });
-    lines.push('\n<b>' + esc_(engName_(st, id)) + '</b> (' + roleLabel_(st, id) + '): ' + ls.length + ' محاضرة، ' + done.length + ' اتحللت' +
-      (Object.keys(tracks).length ? ' | ' + Object.keys(tracks).join('، ') : ''));
-    ls.slice(-6).forEach(function (l) {
-      lines.push('  ' + lessonBadge_(l) + ' ' + esc_(l.title) + (l.topics && l.topics.length ? ': ' + esc_(l.topics.slice(0, 3).join('، ')) : ''));
-    });
-  });
-  if (st.sheet_id) lines.push('\n📊 الخريطة الكاملة في الشيت: https://docs.google.com/spreadsheets/d/' + st.sheet_id);
-  return edit_(chatId, mid, lines.join('\n'), [[btn_('🏠 القائمة', 'menu')]]);
+  const r = startJob_(st, [], null, { type: 'map', map: mapData_(st) });
+  const sheet = st.sheet_id ? '\n📊 الشيت: https://docs.google.com/spreadsheets/d/' + st.sheet_id : '';
+  return edit_(chatId, mid, r.ok ? '🗺 بجهزلك الخريطة كـ PDF، هتوصلك هنا خلال دقايق.' + sheet : '⚠️ ' + r.error,
+    [[btn_('🏠 القائمة', 'menu')]]);
 }
 
 function showEngineers_(st, chatId, mid) {

@@ -89,7 +89,16 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
     summary: dict[str, Any] = {"lessons": [], "compare": None, "type": kind}
     try:
         if kind == "export_all":
-            return _export_all(cfg, drive, tg, results, summary)
+            _export_all(cfg, drive, tg, results, summary)
+            bridge.done(job_id, summary)  # without this the bot later reports the job as stuck
+            return summary
+        if kind == "map":
+            m = job.get("map") or {}
+            p = pdf.map_pdf(m, os.path.join(cfg.workdir, "map.pdf"))
+            tg.send(brief.map_note(m))
+            tg.send_file(p, "الخريطة: مين بيشرح إيه")
+            bridge.done(job_id, summary)
+            return summary
 
         analyses: dict[str, dict[str, Any]] = {}
         for n, lesson in enumerate(job.get("lessons", []), 1):
