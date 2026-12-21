@@ -73,9 +73,18 @@ function drive_(path, params, opts) {
     contentType: opts.contentType, payload: opts.payload, muteHttpExceptions: true,
   });
   const code = res.getResponseCode();
-  if (code >= 300) throw new Error('drive ' + code + ' ' + path);
+  if (code >= 300) throw new Error('drive ' + code + ' ' + path + ' ' + apiReason_(res.getContentText()));
   const txt = res.getContentText();
   return opts.raw ? txt : (txt ? JSON.parse(txt) : {});
+}
+
+// Short reason from a Google API error body (e.g. "accessNotConfigured: Drive API has not been used..."), no file data.
+function apiReason_(txt) {
+  try {
+    const e = JSON.parse(txt).error || {};
+    const why = (e.errors && e.errors[0] && e.errors[0].reason) || e.status || '';
+    return (why + ': ' + (e.message || '')).slice(0, 300);
+  } catch (err) { return String(txt || '').slice(0, 200); }
 }
 
 const FIELDS_ = 'id,name,mimeType,size,md5Checksum,modifiedTime,createdTime';
@@ -143,7 +152,7 @@ function sheetsWrite_(sheetId, rows) {
   const r = UrlFetchApp.fetch(base + '/values/A1?valueInputOption=RAW', {
     method: 'put', headers: h, contentType: 'application/json',
     payload: JSON.stringify({ values: rows }), muteHttpExceptions: true });
-  if (r.getResponseCode() >= 300) throw new Error('sheets ' + r.getResponseCode());
+  if (r.getResponseCode() >= 300) throw new Error('sheets ' + r.getResponseCode() + ' ' + apiReason_(r.getContentText()));
 }
 
 // ---------------- GitHub ----------------

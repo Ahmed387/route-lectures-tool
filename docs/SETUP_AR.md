@@ -61,6 +61,7 @@
    - امسح `Code.gs`، واعمل ملفات (➕ ← Script) بالأسماء دي والصق في كل واحد محتوى الملف اللي بنفس الاسم من فولدر `apps_script`:
      `Config`, `Util`, `Api`, `State`, `Catalog`, `Jobs`, `Bot`, `Main`.
    - اضغط 💾 Save.
+   - من الشمال جنب **Services** دوس ➕ وضيف **Drive API** (v3)، وبعدين ➕ تاني وضيف **Google Sheets API**. من غيرهم درايف بيرفض بخطأ 403 لما تشغّل setupAll.
 4. **Deploy ← New deployment** ← النوع ⚙️ **Web app**:
    - Execute as: **Me**
    - Who has access: **Anyone** (ده لازم عشان تليجرام و GitHub يوصلوا له؛ الحماية بكلمات سر عشوائية جوه الكود، والبوت مش بيرد غير عليك)
