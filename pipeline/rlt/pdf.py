@@ -13,6 +13,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Flowable, Image as RLImage, PageBreak, SimpleDocTemplate, Spacer
 
 from .brief import ROLE, label, mins
+from .quality import problems
 from .util import fmt_ts, parse_ts
 
 _AR = re.compile(r"[\u0600-\u06FF]")
@@ -166,8 +167,8 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
     s += [H(a.get("title", "")),
           P(f"{a.get('person', '')} ({ROLE.get(a.get('role'), a.get('role', ''))}) | {a.get('date', '')[:10]} | "
             f"{dur} دقيقة | {a.get('track', '')}", color=(0.35, 0.35, 0.35))]
-    if a.get("status") != "full":
-        s.append(P("تنبيه: جزء من التحليل اتعمل من غير ذكاء اصطناعي، فممكن يكون أقل دقة.", color=(0.7, 0.3, 0)))
+    if problems(a):
+        s.append(P("تنبيه: " + "، و".join(problems(a)) + "، فممكن يكون أقل دقة.", color=(0.7, 0.3, 0)))
     if a.get("summary"):
         s += [Spacer(1, 4), H2("الخلاصة"), P(a["summary"])]
     if a.get("key_takeaways"):
@@ -224,7 +225,7 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
     if r:
         return r.compare_pdf(c, lessons, path)
     def lab(lid):
-        return label(lessons[lid]) if lid in lessons else str(lid)
+        return label(lessons[lid]) if lid in lessons else "محاضرة مش محددة"
     doc = _doc(path, "comparison")
     s: list[Any] = [H("مقارنة: " + (c.get("topic") or "المحاضرات المختارة")),
                     P("محاضرك: " + "، ".join(lab(x) for x in c.get("baseline", []))),
@@ -237,7 +238,8 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
             s.append(B(f"{t.get('track')}: " + "، ".join(lab(x) for x in t.get("lessons", [])) +
                        (f" — {t['summary']}" if t.get("summary") else "")))
     s += [Spacer(1, 4), H2("اللي محاضرك مقالوش والباقيين قالوه")]
-    for m in c.get("missing_from_mine", []) or [{"point": "مفيش حاجة مهمة ناقصة", "from_lesson": ""}]:
+    for m in c.get("missing_from_mine", []) or [
+            {"point": "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "مفيش حاجة مهمة ناقصة", "from_lesson": ""}]:
         extra = f" — {lab(m['from_lesson'])}، {mins(m.get('start', '0'), m.get('end', '0'))}" if m.get("from_lesson") else ""
         s.append(B(f"{m.get('point')}{extra}"))
     for key, title in (("only_in_mine", "محاضرك شرحه وهما لأ"),):

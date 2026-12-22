@@ -340,6 +340,85 @@ test('every button callback fits Telegram\'s 64-byte limit and menus render', ()
   assert(/Lookups and XLOOKUP/.test(lastText(W).text));
 });
 
+test('changing the suggested match lists the other engineer\'s lessons and uses the new choice', () => {
+  const W = paired();
+  const omar = W.eng['Eng Omar Rashed'], mine = W.L['Eng Hamdy Saied|Excel Lookups'], pick = W.L['Eng Omar Rashed|Orientation'];
+  press(W, 'brief'); press(W, 't:' + mine); press(W, 'done'); press(W, 'te:' + omar); press(W, 'sugg');
+  press(W, findBtn(lastText(W), /غيّر/));
+  assert(/Eng Omar Rashed/.test(lastText(W).text), lastText(W).text);
+  press(W, findBtn(lastText(W), /Orientation/));
+  press(W, 'go');
+  const spec = state(W).jobs[W.github.pop().body.inputs.job_id].spec;
+  assert.deepStrictEqual(spec.compare.others, [pick]);
+});
+
+test('two of his lessons against the same other lesson run as one job with two comparisons', () => {
+  const W = paired();
+  const omar = W.eng['Eng Omar Rashed'], other = W.L['Eng Omar Rashed|Orientation'];
+  const a = W.L['Eng Hamdy Saied|Excel Lookups'], b = W.L['Eng Hamdy Saied|Orientation Session'];
+  press(W, 'brief'); press(W, 't:' + a); press(W, 't:' + b); press(W, 'done'); press(W, 'te:' + omar); press(W, 'sugg');
+  press(W, buttons(lastText(W)).find(x => /غيّر/.test(x.text) && /Excel Lookups/.test(x.text)).callback_data);
+  press(W, findBtn(lastText(W), /Orientation/));
+  W.github = [];
+  press(W, 'go');
+  assert(!/⚠️/.test(lastText(W).text), lastText(W).text);
+  assert.strictEqual(W.github.length, 1);
+  const spec = state(W).jobs[W.github[0].body.inputs.job_id].spec;
+  assert.strictEqual(spec.lessons.length, 3, 'the shared lesson is analyzed once');
+  assert.deepStrictEqual(spec.compares.map(c => c.baseline[0]).sort(), [a, b].sort());
+  assert(spec.compares.every(c => c.others[0] === other));
+});
+
+test('lessons with different matches still run as separate jobs', () => {
+  const W = paired();
+  press(W, 'brief');
+  press(W, 't:' + W.L['Eng Hamdy Saied|Excel Lookups']); press(W, 't:' + W.L['Eng Hamdy Saied|Orientation Session']);
+  press(W, 'done'); press(W, 'te:' + W.eng['Eng Omar Rashed']); press(W, 'sugg');
+  W.github = [];
+  press(W, 'go');
+  assert.strictEqual(W.github.length, 2);
+});
+
+test('buttons of an old message say so instead of doing nothing', () => {
+  const W = paired();
+  const id = W.L['Eng Hamdy Saied|Excel Lookups'];
+  for (const d of ['pg:1', 't:' + id, 'done', 'te:' + W.eng['Eng Omar Rashed'], 'sugg', 'nocmp', 'chg:0-0', 'chg:' + id + '|x',
+    'pick:none', 'go', 'ml:gone', 'mm:gone', 'rl:gone', 'role:gone:l', 'eng:gone', 'engp:gone:1']) {
+    press(W, 'menu');
+    const n = W.tg.length, g = W.github.length;
+    W.errors = [];
+    press(W, d);
+    assert.deepStrictEqual(W.errors, [], d);
+    const sent = W.tg.slice(n);
+    assert(/قايمة قديمة/.test(sent.find(x => x.method === 'answerCallbackQuery').body.text || ''), d);
+    assert(/أداة محاضرات روت/.test(lastText(W).text), d);
+    assert.strictEqual(W.github.length, g, d);
+  }
+});
+
+test('a topic comparison needs two lessons, and works when all of them are his', () => {
+  const W = paired();
+  press(W, 'topic'); msg(W, OWNER, 'XLOOKUP');
+  press(W, 'done');
+  assert(/محتاجة محاضرتين/.test(lastText(W).text));
+  assert(!buttons(lastText(W)).some(b => b.callback_data === 'go'));
+  const n = W.github.length;
+  press(W, 'go');
+  assert.strictEqual(W.github.length, n, 'an old start button does not start it either');
+  press(W, 'topic'); msg(W, OWNER, 'Excel');
+  press(W, 'done'); press(W, 'go');
+  const c = state(W).jobs[W.github.pop().body.inputs.job_id].spec.compare;
+  assert(c.baseline.length === 1 && c.others.length === 1, JSON.stringify(c));
+});
+
+test('dist/AllInOne.gs (the file he pastes) is up to date with the sources', () => {
+  const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
+  const bundle = fs.readFileSync(path.join(dir, '..', 'dist', 'AllInOne.gs'), 'utf8');
+  for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.gs'))) {
+    assert(bundle.includes(fs.readFileSync(path.join(dir, f), 'utf8').trim()), f + ' changed: rebuild the bundle');
+  }
+});
+
 // ------------------------------------------------------------------ run
 for (const [name, fn] of tests) {
   try { fn(); passed++; console.log('✓ ' + name); }

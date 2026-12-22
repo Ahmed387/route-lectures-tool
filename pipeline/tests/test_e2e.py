@@ -112,6 +112,21 @@ def test_second_job_reuses_stored_analysis(world):
 
 
 @needs_tools
+def test_one_job_with_two_comparisons(world):
+    st, base, results, lessons = world
+    st.llm_modes = {}
+    a, b = lessons[0]["lesson_id"], lessons[1]["lesson_id"]
+    st.jobs["J5"] = dict(st.jobs["J1"], job_id="J5", compare={"baseline": [a], "others": [b], "topic": "x"},
+                         compares=[{"baseline": [a], "others": [b], "topic": "x"},
+                                   {"baseline": [b], "others": [a], "topic": "y"}])
+    p = run(base, st, "J5")
+    assert p.returncode == 0, p.stderr[-3000:]
+    names = {f["name"]: f for f in st.files.values() if results in f["parents"]}
+    assert json.loads(names["compare_J5.json"]["data"])["baseline"] == [a]
+    assert json.loads(names["compare_J5_2.json"]["data"])["baseline"] == [b]
+
+
+@needs_tools
 def test_all_ai_down_still_delivers_and_alerts(world):
     st, base, results, lessons = world
     st.llm_modes = {"gemini": 503, "groq": 503, "mistral": 503}

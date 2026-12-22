@@ -155,7 +155,9 @@ function kb_(rows) {
 }
 
 function btn_(text, data) {
-  return { text: short_(text), callback_data: String(data).slice(0, 64) };
+  // Cutting the data would make a button that silently does the wrong thing.
+  if (String(data).length > 64) throw new Error('button data over 64 bytes: ' + String(data).split(':')[0]);
+  return { text: short_(text), callback_data: String(data) };
 }
 
 function send_(chatId, text, rows) {
@@ -546,28 +548,39 @@ function activeJobFor_(st, lessonId) {
   });
 }
 
+/** Why these lessons can't be analyzed now ('' when they can). */
+function blockedReason_(st, ids) {
+  for (let i = 0; i < ids.length; i++) {
+    const l = st.lessons[ids[i]];
+    if (!l || !l.video) return 'فيه محاضرة من غير فيديو.';
+    if (!l.ready) return 'الفيديو بتاع «' + esc_(l.title) + '» لسه بيترفع. هنبهك أول ما يخلص.';
+    if (activeJobFor_(st, ids[i])) return '«' + esc_(l.title) + '» بتتحلل دلوقتي في تشغيلة تانية، استنى نتيجتها.';
+  }
+  return '';
+}
+
 /**
  * briefIds: lessons whose brief + full PDF should be sent.
- * compare: null or {baseline:[ids], others:[ids], topic:''}
+ * compare: null, or one {baseline:[ids], others:[ids], topic:''}, or a list of them
  * Returns {ok, jobId, error}
  */
 function startJob_(st, briefIds, compare, opts) {
   opts = opts || {};
   const all = [];
   (briefIds || []).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
-  if (compare) compare.baseline.concat(compare.others).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
+  const compares = [].concat(compare || []);
+  compares.forEach(function (c) {
+    c.baseline.concat(c.others).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
+  });
   if (!all.length && opts.type !== 'export_all' && opts.type !== 'map') return { ok: false, error: 'مفيش محاضرات متختارة.' };
-  for (let i = 0; i < all.length; i++) {
-    const l = st.lessons[all[i]];
-    if (!l || !l.video) return { ok: false, error: 'فيه محاضرة من غير فيديو.' };
-    if (!l.ready) return { ok: false, error: 'الفيديو بتاع «' + esc_(l.title) + '» لسه بيترفع. هنبهك أول ما يخلص.' };
-    if (activeJobFor_(st, all[i])) return { ok: false, error: '«' + esc_(l.title) + '» بتتحلل دلوقتي في تشغيلة تانية، استنى نتيجتها.' };
-  }
+  const blocked = blockedReason_(st, all);
+  if (blocked) return { ok: false, error: blocked };
   const jobId = newId_('j');
   const spec = { job_id: jobId, type: opts.type || 'analyze', chat_id: st.owner_chat_id,
     results_folder_id: st.results_id, force: !!opts.force, store_pdf: st.settings.store_pdf !== false,
     lessons: all.map(function (id) { return lessonSpec_(st, id, (briefIds || []).indexOf(id) >= 0); }),
-    compare: compare || null };
+    compare: compares[0] || null };
+  if (compares.length > 1) spec.compares = compares;
   if (opts.map) spec.map = opts.map;
   st.jobs[jobId] = { id: jobId, spec: spec, status: 'dispatched', created: new Date().toISOString() };
   all.forEach(function (id) {
@@ -743,6 +756,10 @@ function onboarding_(st, chatId, mid) {
 function onCallback_(st, chatId, mid, data) {
   const parts = data.split(':');
   const cmd = parts[0], arg = parts.slice(1).join(':');
+  if (staleTap_(st, cmd, arg)) {
+    toast_ = 'الزرار ده من قايمة قديمة، فرجعتك للقايمة الرئيسية.';
+    return mainMenu_(st, chatId, mid);
+  }
   switch (cmd) {
     case 'menu': st.session = null; return mainMenu_(st, chatId, mid);
     case 'map': return showMap_(st, chatId, mid);
@@ -808,6 +825,25 @@ function onCallback_(st, chatId, mid, data) {
       return edit_(chatId, mid, r.ok ? '⚙️ بدأت التصدير، هيوصلك الملف هنا.' : '⚠️ ' + r.error, [[btn_('🏠 القائمة', 'menu')]]);
     }
     default: return mainMenu_(st, chatId, mid);
+  }
+}
+
+/** Buttons of an old message stay tappable after their choices are gone; true when this one can't work any more. */
+function staleTap_(st, cmd, arg) {
+  const s = st.session;
+  const picking = s && s.sel && ['pick', 'engs', 'suggest'].indexOf(s.step) >= 0;
+  switch (cmd) {
+    case 't': case 'pg': case 'done': return !picking || !s.pool;
+    case 'nocmp': return !picking;
+    case 'te': return !picking || !s.engs || !st.engineers[arg];
+    case 'sugg': return !picking || !s.engs;
+    case 'go': return !picking || (s.kind === 'topic' ? s.sel.length < 2 : !s.match);
+    case 'chg': return !picking || !s.match || !matchPair_(s, arg);
+    case 'pick': return !picking || !s.match || !s.changing || (arg !== 'none' && !st.lessons[arg]);
+    case 'ml': case 'rl': case 'eng': return !st.engineers[arg];
+    case 'mm': return arg !== 'none' && !st.engineers[arg];
+    case 'engp': case 'role': return !st.engineers[arg.split(':')[0]];
+    default: return false;
   }
 }
 
@@ -971,12 +1007,12 @@ function showSuggestions_(st, chatId, mid) {
   });
   const lines = ['🔗 <b>المقابلات المقترحة</b> (على حسب اسم المحاضرة ومواضيعها):'];
   const rows = [];
-  s.sel.forEach(function (my) {
+  s.sel.forEach(function (my, i) {
     lines.push('\n<b>' + esc_(st.lessons[my].title) + '</b>');
-    s.engs.forEach(function (e) {
+    s.engs.forEach(function (e, j) {
       const mId = s.match[my + '|' + e];
       lines.push('  ↔ ' + esc_(engName_(st, e)) + ': ' + (mId ? esc_(st.lessons[mId].title) + (st.lessons[mId].ready ? '' : ' ⏳') : 'ملقتش محاضرة مقابلة'));
-      rows.push([btn_('✏️ غيّر: ' + engName_(st, e) + ' ← ' + st.lessons[my].title, 'chg:' + my + '|' + e)]);
+      rows.push([btn_('✏️ غيّر: ' + engName_(st, e) + ' ← ' + st.lessons[my].title, 'chg:' + i + '-' + j)]);
     });
   });
   rows.push([btn_('▶️ ابدأ التحليل والمقارنة', 'go')]);
@@ -985,10 +1021,18 @@ function showSuggestions_(st, chatId, mid) {
   return edit_(chatId, mid, lines.join('\n'), rows);
 }
 
-function changeMatch_(st, chatId, mid, key) {
+/** 'i-j' -> [my lesson, engineer]. Positions, because two Drive ids don't fit in Telegram's 64-byte button data. */
+function matchPair_(s, pos) {
+  const p = String(pos).split('-');
+  const my = s.sel[Number(p[0])], e = (s.engs || [])[Number(p[1])];
+  return my && e ? [my, e] : null;
+}
+
+function changeMatch_(st, chatId, mid, pos) {
   const s = st.session;
-  const e = key.split('|')[1];
-  s.changing = key;
+  const pair = matchPair_(s, pos);
+  const e = pair[1];
+  s.changing = pair.join('|');
   const rows = engLessons_(st, e).map(function (l) { return [btn_(lessonLine_(st, l), 'pick:' + l.id)]; });
   rows.push([btn_('🚫 من غير مقابل', 'pick:none')]);
   rows.push([btn_('↩️ رجوع', 'sugg')]);
@@ -1008,15 +1052,27 @@ function launchFromSession_(st, chatId, mid) {
   if (s.kind === 'topic') {
     const base = s.sel.filter(function (id) { const l = st.lessons[id]; return l.eng === st.my_lecturer || l.eng === st.my_mentor; });
     const others = s.sel.filter(function (id) { return base.indexOf(id) < 0; });
-    const b = base.length ? base : [s.sel[0]];
-    const o = base.length ? others : s.sel.slice(1);
+    // All his own (or none his): there is still a comparison to make, with the first lesson as the baseline.
+    const split = base.length && others.length;
+    const b = split ? base : [s.sel[0]];
+    const o = split ? others : s.sel.slice(1);
     const r = startJob_(st, b, { baseline: b, others: o, topic: s.topic }, {});
     (r.ok ? started : errors).push(r.ok ? r : r.error);
   } else {
-    s.sel.forEach(function (my) {
+    const items = s.sel.map(function (my) {
       const others = [];
       (s.engs || []).forEach(function (e) { const m = s.match[my + '|' + e]; if (m && others.indexOf(m) < 0) others.push(m); });
-      const r = startJob_(st, [my], others.length ? { baseline: [my], others: others, topic: st.lessons[my].title } : null, {});
+      return { my: my, others: others };
+    }).filter(function (it) {
+      const err = blockedReason_(st, [it.my].concat(it.others));
+      if (err) errors.push(err);
+      return !err;
+    });
+    groupShared_(items).forEach(function (g) {
+      const compares = g.filter(function (it) { return it.others.length; }).map(function (it) {
+        return { baseline: [it.my], others: it.others, topic: st.lessons[it.my].title };
+      });
+      const r = startJob_(st, g.map(function (it) { return it.my; }), compares, {});
       (r.ok ? started : errors).push(r.ok ? r : r.error);
     });
   }
@@ -1025,6 +1081,23 @@ function launchFromSession_(st, chatId, mid) {
   if (started.length) lines.push('⚙️ بدأت ' + started.length + ' تشغيلة. هبعتلك البريف والـ PDF هنا أول ما يخلصوا (المحاضرة الطويلة ممكن تاخد ساعة تقريبًا).');
   errors.forEach(function (e) { lines.push('⚠️ ' + e); });
   return edit_(chatId, mid, lines.join('\n'), [[btn_('🏠 القائمة', 'menu')]]);
+}
+
+/** Lessons compared with the same other lesson go in one job, so it is analyzed once and none is refused. */
+function groupShared_(items) {
+  const groups = [];
+  items.forEach(function (it) {
+    const ids = [it.my].concat(it.others);
+    const merged = [it];
+    for (let i = groups.length - 1; i >= 0; i--) {
+      const touches = groups[i].some(function (x) {
+        return [x.my].concat(x.others).some(function (id) { return ids.indexOf(id) >= 0; });
+      });
+      if (touches) merged.unshift.apply(merged, groups.splice(i, 1)[0]);
+    }
+    groups.push(merged);
+  });
+  return groups;
 }
 
 function runSimple_(st, chatId, ids, compare, opts) {
@@ -1054,9 +1127,13 @@ function confirmTopic_(st, chatId, mid) {
   const s = st.session;
   const mine = s.sel.filter(function (id) { const l = st.lessons[id]; return l.eng === st.my_lecturer || l.eng === st.my_mentor; });
   const lines = ['⚖️ <b>مقارنة: ' + esc_(s.topic) + '</b>', s.sel.length + ' محاضرة.'];
-  lines.push(mine.length ? 'الأساس: محاضرات محاضرك/المنتور (' + mine.length + ').'
-    : '⚠️ محاضرك مشرحش الموضوع ده في المحاضرات المختارة، فهعتبر أول محاضرة هي الأساس.');
-  if (s.sel.length < 2) lines.push('⚠️ المقارنة محتاجة محاضرتين على الأقل.');
+  if (s.sel.length < 2) {
+    lines.push('⚠️ المقارنة محتاجة محاضرتين على الأقل. ارجع علّم محاضرة تانية.');
+    return edit_(chatId, mid, lines.join('\n'), [[btn_('↩️ رجوع', 'pg:0'), btn_('❌ إلغاء', 'menu')]]);
+  }
+  lines.push(!mine.length ? '⚠️ محاضرك مشرحش الموضوع ده في المحاضرات المختارة، فهعتبر أول محاضرة هي الأساس.'
+    : mine.length === s.sel.length ? 'كلها محاضرات محاضرك/المنتور، فهعتبر أول محاضرة هي الأساس.'
+    : 'الأساس: محاضرات محاضرك/المنتور (' + mine.length + ').');
   return edit_(chatId, mid, lines.join('\n'), [[btn_('▶️ ابدأ', 'go'), btn_('❌ إلغاء', 'menu')]]);
 }
 

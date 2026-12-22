@@ -25,7 +25,9 @@ function kb_(rows) {
 }
 
 function btn_(text, data) {
-  return { text: short_(text), callback_data: String(data).slice(0, 64) };
+  // Cutting the data would make a button that silently does the wrong thing.
+  if (String(data).length > 64) throw new Error('button data over 64 bytes: ' + String(data).split(':')[0]);
+  return { text: short_(text), callback_data: String(data) };
 }
 
 function send_(chatId, text, rows) {
