@@ -12,6 +12,59 @@ function isTasksFolder_(name) {
   return /^(tasks?|assignments?|تاسكات|تاسك|واجبات?)$/i.test(String(name || '').trim());
 }
 
+/** Folders that only organise one lesson's files ("Videos", "Resources", "Part 2"), not lessons themselves. */
+function isPartsFolder_(name) {
+  const n = String(name || '').toLowerCase().replace(/[\d_\-.,()\[\]&+]+/g, ' ').trim();
+  return /^(videos?|vidoes?|vedios?|vids?|recordings?|recorded|records?|parts?|resources?|materials?|slides?|files?|docs?|documents?|pdfs?|presentations?|فيديو|فيديوهات|الفيديوهات|تسجيل|تسجيلات|جزء|الجزء|اجزاء|أجزاء|ملفات|مصادر|سلايدز)$/.test(n);
+}
+
+/** Sort key that puts "Part 2" before "Part 10". */
+function partKey_(path) {
+  return String(path || '').toLowerCase().replace(/\d+/g, function (d) { return ('000000' + d).slice(-Math.max(6, d.length)); });
+}
+
+/**
+ * Reads a folder and everything under it (up to CFG.MAX_DEPTH levels).
+ * videos/docs: files that belong to this folder itself, including its "Videos"/"Resources" subfolders.
+ * lessons: subfolders that are lessons of their own, e.g. "C10 - Sat & Tues/00 - Orientation".
+ */
+function readFolder_(files, depth, group) {
+  const out = { videos: [], docs: [], tasks: [], lessons: [] };
+  files.forEach(function (f) {
+    if (f.mimeType === FOLDER_MIME_) return;
+    if (isVideo_(f)) out.videos.push(Object.assign({ key: partKey_(f.name) }, f));
+    else if (isDoc_(f)) out.docs.push(f);
+  });
+  if (depth >= CFG.MAX_DEPTH) return out;
+  files.forEach(function (sub) {
+    if (sub.mimeType !== FOLDER_MIME_) return;
+    const tasksFolder = isTasksFolder_(sub.name);
+    const inside = readFolder_(driveList_(sub.id), depth + 1, group.concat(sub.name));
+    if (tasksFolder) { out.tasks = out.tasks.concat(inside.docs, inside.tasks); return; }
+    out.lessons = out.lessons.concat(inside.lessons);
+    if (inside.videos.length && (depth === 0 || !isPartsFolder_(sub.name))) {
+      out.lessons.push({ folder: sub, group: group.join(' / '), videos: inside.videos, docs: inside.docs.concat(inside.tasks) });
+      return;
+    }
+    inside.videos.forEach(function (v) { v.key = partKey_(sub.name) + '/' + v.key; });
+    out.videos = out.videos.concat(inside.videos);
+    out.docs = out.docs.concat(inside.docs);
+    out.tasks = out.tasks.concat(inside.tasks);
+  });
+  return out;
+}
+
+/** The videos of one lesson in watching order; the same file uploaded twice counts once. */
+function lessonVideos_(videos) {
+  const seen = {};
+  return videos.slice().sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; })
+    .filter(function (v) {
+      if (!v.md5Checksum) return true;
+      if (seen[v.md5Checksum]) return false;
+      return (seen[v.md5Checksum] = true);
+    });
+}
+
 /** Reads the folders and updates st.engineers / st.lessons. Returns list of newly ready lesson ids. */
 function scanCatalog_(st) {
   const now = new Date();
@@ -32,23 +85,23 @@ function scanCatalog_(st) {
       newEngineers.push(r.id);
     }
     st.engineers[r.id].name = r.name;
-    const children = driveList_(r.id);
-    let lessonFolders = children.filter(function (f) { return f.mimeType === FOLDER_MIME_ && !isTasksFolder_(f.name); });
-    const tasksFolders = children.filter(function (f) { return f.mimeType === FOLDER_MIME_ && isTasksFolder_(f.name); });
-    if (r.single || (!lessonFolders.length && children.some(isVideo_))) {
-      lessonFolders = [{ id: r.id, name: r.name, createdTime: '' , self: true }];
+    const root = readFolder_(driveList_(r.id), 0, []);
+    const found = root.lessons;
+    // Videos straight in the engineer's folder (or a folder added as one lesson).
+    if (root.videos.length && (r.single || !found.length)) {
+      found.push({ folder: { id: r.id, name: r.name, createdTime: '' }, group: '', videos: root.videos, docs: root.docs });
     }
-    let taskFiles = [];
-    tasksFolders.forEach(function (tf) { taskFiles = taskFiles.concat(driveList_(tf.id).filter(isDoc_)); });
-    lessonFolders.forEach(function (lf) {
-      const files = lf.self ? children : driveList_(lf.id);
-      const vids = files.filter(isVideo_).sort(function (a, b) { return Number(b.size || 0) - Number(a.size || 0); });
-      const docs = files.filter(isDoc_);
+    const seen = {};
+    found.forEach(function (x) {
+      seen[x.folder.id] = true;
       // Task files whose name looks like this lesson go with it.
-      taskFiles.forEach(function (t) {
-        if (similarity_(t.name, lf.name) >= 0.4) docs.push(t);
-      });
-      updateLesson_(st, r.id, lf, vids[0] || null, docs, now);
+      const docs = x.docs.concat(root.tasks.filter(function (t) { return similarity_(t.name, x.folder.name) >= 0.4; }));
+      updateLesson_(st, r.id, x, lessonVideos_(x.videos), docs, now);
+    });
+    // Folders whose video is gone, or that turned out to be a group of lessons.
+    Object.keys(st.lessons).forEach(function (id) {
+      const l = st.lessons[id];
+      if (l.eng === r.id && !seen[id]) { l.video = null; l.videos = []; l.ready = false; }
     });
   });
   st.last_scan = now.toISOString();
@@ -60,32 +113,36 @@ function scanCatalog_(st) {
   return { ready: ready, newEngineers: newEngineers };
 }
 
-function updateLesson_(st, engId, folder, video, docs, now) {
+function updateLesson_(st, engId, found, videos, docs, now) {
+  const folder = found.folder;
   let l = st.lessons[folder.id];
   if (!l) {
     l = st.lessons[folder.id] = { id: folder.id, eng: engId, title: folder.name, status: 'new', alerted: false,
       ready: false, seenSize: '', stableSince: '', topics: [], track: '' };
   }
-  l.title = folder.name;
+  l.name = folder.name; // what lessons are matched on; the title also says which group it is
+  l.title = folder.name + (found.group ? ' (' + found.group + ')' : '');
   l.eng = engId;
   l.docs = docs.map(function (d) { return { id: d.id, name: d.name, mimeType: d.mimeType }; });
-  if (!video) { l.video = null; l.ready = false; return; }
-  l.video = { id: video.id, name: video.name, size: video.size || '', md5: video.md5Checksum || '' };
-  l.date = video.createdTime || folder.createdTime || l.date || '';
-  if (l.seenSize !== String(video.size || '')) {
-    l.seenSize = String(video.size || '');
+  l.videos = videos.map(function (v) { return { id: v.id, name: v.name, size: v.size || '', md5: v.md5Checksum || '' }; });
+  l.video = l.videos[0];
+  l.date = videos[0].createdTime || folder.createdTime || l.date || '';
+  const sizes = videos.map(function (v) { return String(v.size || ''); }).join('+');
+  if (l.seenSize !== sizes) {
+    l.seenSize = sizes;
     l.stableSince = now.toISOString();
     if (l.status !== 'new' && l.status !== 'queued') {
-      // The video was replaced: allow a fresh analysis.
+      // A video was replaced or a part was added: allow a fresh analysis.
       l.status = 'new'; l.alerted = false;
     }
   }
-  // Stable = Drive says the file hasn't changed for STABLE_MINUTES (old uploads are ready at once),
-  // or we've seen the same size for that long (covers files whose modifiedTime is missing or odd).
-  const stableFor = (now - new Date(l.stableSince)) / 60000;
-  const untouchedFor = video.modifiedTime ? (now - new Date(video.modifiedTime)) / 60000 : 0;
-  l.ready = !!(video.md5Checksum && Number(video.size || 0) > 0 &&
-    (untouchedFor >= CFG.STABLE_MINUTES || stableFor >= CFG.STABLE_MINUTES));
+  // Stable = Drive says no file has changed for STABLE_MINUTES (old uploads are ready at once),
+  // or we've seen the same sizes for that long (covers files whose modifiedTime is missing or odd).
+  const stable = (now - new Date(l.stableSince)) / 60000 >= CFG.STABLE_MINUTES;
+  l.ready = videos.every(function (v) {
+    const untouchedFor = v.modifiedTime ? (now - new Date(v.modifiedTime)) / 60000 : 0;
+    return !!v.md5Checksum && Number(v.size || 0) > 0 && (stable || untouchedFor >= CFG.STABLE_MINUTES);
+  });
 }
 
 function engLessons_(st, engId) {
@@ -120,10 +177,10 @@ function roleLabel_(st, id) {
 
 /** Best matching lesson of another engineer for a given lesson (by title + stored topics). */
 function suggestMatch_(st, lesson, otherEngId) {
-  const text = lesson.title + ' ' + (lesson.topics || []).join(' ');
+  const text = (lesson.name || lesson.title) + ' ' + (lesson.topics || []).join(' ');
   let best = null, score = 0;
   engLessons_(st, otherEngId).forEach(function (o) {
-    const s = similarity_(text, o.title + ' ' + (o.topics || []).join(' '));
+    const s = similarity_(text, (o.name || o.title) + ' ' + (o.topics || []).join(' '));
     if (s > score) { score = s; best = o; }
   });
   return score >= CFG.MATCH_MIN ? { lesson: best, score: score } : null;

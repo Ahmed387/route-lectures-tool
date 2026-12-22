@@ -411,6 +411,88 @@ test('a topic comparison needs two lessons, and works when all of them are his',
   assert(c.baseline.length === 1 && c.others.length === 1, JSON.stringify(c));
 });
 
+const MB = 1000000;
+function video(W, name, parent, size) { return W.addFile(name, 'video/mp4', parent, { size: size || 300 * MB, md5Checksum: name + parent }); }
+/** The folder shapes the six engineers really use. */
+function realFolders() {
+  const W = paired();
+  const eng = n => W.addFile(n, W.FOLDER, W.root), dir = (n, p) => W.addFile(n, W.FOLDER, p);
+  const r = { W };
+  r.groups = eng('Eng Groups');
+  r.sat = dir('C10 - Sat & Tues', r.groups); r.sun = dir('C10 - Sun & Wed', r.groups);
+  r.satLesson = dir('00 - Orientation', r.sat); r.sunLesson = dir('00 - Orientation', r.sun);
+  ['part 2.mp4', 'part 1.mp4'].forEach((n, i) => { video(W, n, r.satLesson, (300 + i) * MB); video(W, n, r.sunLesson, (400 + i) * MB); });
+  r.nested = dir('Orientation Session', eng('Eng Nested'));
+  const vids = dir('Vidoes', r.nested), res = dir('Resources', r.nested);
+  [4, 2, 1, 3].forEach(i => video(W, 'Part_' + i + '(x).mp4', vids, (100 + i) * MB));
+  W.addFile('slides.pdf', 'application/pdf', res);
+  r.parts = dir('01-Orientation', eng('Eng Parts'));
+  [10, 1, 2].forEach(i => video(W, i + '-Topic.mp4', r.parts, (900 - i) * MB));
+  W.ctx.timerScan();
+  return r;
+}
+
+test('group folders: each inner folder is a lesson, named with its group', () => {
+  const r = realFolders(), st = state(r.W);
+  const ls = Object.values(st.lessons).filter(l => l.eng === r.groups && l.video);
+  assert.deepStrictEqual(ls.map(l => l.id).sort(), [r.satLesson, r.sunLesson].sort());
+  assert.strictEqual(st.lessons[r.satLesson].title, '00 - Orientation (C10 - Sat & Tues)');
+  assert.deepStrictEqual(st.lessons[r.satLesson].videos.map(v => v.name), ['part 1.mp4', 'part 2.mp4']);
+  assert(ls.every(l => l.ready));
+});
+
+test('"Videos"/"Resources" subfolders belong to the lesson around them', () => {
+  const r = realFolders(), l = state(r.W).lessons[r.nested];
+  assert.deepStrictEqual(l.videos.map(v => v.name), [1, 2, 3, 4].map(i => 'Part_' + i + '(x).mp4'));
+  assert.deepStrictEqual(l.docs.map(d => d.name), ['slides.pdf']);
+  assert.strictEqual(l.title, 'Orientation Session');
+});
+
+test('all parts of a lesson are sent to the pipeline, in watching order', () => {
+  const r = realFolders(), W = r.W;
+  const spec = W.ctx.lessonSpec_(state(W), r.parts);
+  assert.deepStrictEqual(Array.from(spec.videos, v => v.name), ['1-Topic.mp4', '2-Topic.mp4', '10-Topic.mp4']);
+  assert(spec.videos.every(v => v.id && v.md5) && spec.video.id === spec.videos[0].id);
+});
+
+test('the same file uploaded twice counts once', () => {
+  const r = realFolders(), W = r.W;
+  W.addFile('Copy of 1-Topic.mp4', 'video/mp4', r.parts, { size: 899 * MB, md5Checksum: '1-Topic.mp4' + r.parts });
+  W.ctx.timerScan();
+  assert.strictEqual(state(W).lessons[r.parts].videos.length, 3);
+});
+
+test('a lesson waits for every part, and a part added later asks for a new analysis', () => {
+  const r = realFolders(), W = r.W;
+  const st = state(W); st.lessons[r.parts].status = 'analyzed'; W.ctx.saveState_(st);
+  W.ctx.timerScan();
+  assert.strictEqual(state(W).lessons[r.parts].status, 'analyzed', 'nothing changed');
+  W.addFile('11-Topic.mp4', 'video/mp4', r.parts, { size: 5 * MB, md5Checksum: 'new', modifiedTime: new Date(Date.now() + W.clockOffset).toISOString() });
+  W.ctx.timerScan();
+  const l = state(W).lessons[r.parts];
+  assert(l.status === 'new' && !l.ready && l.videos.length === 4, JSON.stringify(l));
+});
+
+test('one-video lessons already analyzed by the old version are not reset', () => {
+  const W = paired(), id = W.L['Eng Hamdy Saied|Excel Lookups'];
+  const st = state(W), l = st.lessons[id];
+  l.status = 'analyzed'; delete l.videos; delete l.name; l.seenSize = '900000000';
+  W.ctx.saveState_(st);
+  W.ctx.timerScan();
+  assert.strictEqual(state(W).lessons[id].status, 'analyzed');
+});
+
+test('a part added while the job runs leaves the lesson as new when it finishes', () => {
+  const r = realFolders(), W = r.W;
+  const st = state(W), spec = { lessons: [W.ctx.lessonSpec_(st, r.parts)] };
+  st.jobs.jx = { id: 'jx', status: 'running', created: new Date().toISOString(), spec };
+  st.lessons[r.parts].status = 'queued'; W.ctx.saveState_(st);
+  video(W, '12-Topic.mp4', r.parts); W.ctx.timerScan();
+  const s2 = state(W);
+  W.ctx.applyDone_(s2, 'jx', { lessons: [{ lesson_id: r.parts, status: 'full', topics: [], tasks: [] }] });
+  assert.strictEqual(s2.lessons[r.parts].status, 'new');
+});
+
 test('dist/AllInOne.gs (the file he pastes) is up to date with the sources', () => {
   const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
   const bundle = fs.readFileSync(path.join(dir, '..', 'dist', 'AllInOne.gs'), 'utf8');

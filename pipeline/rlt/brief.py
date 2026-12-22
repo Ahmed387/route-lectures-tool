@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .parts import at, split, split_range, videos_list
 from .quality import problems
 from .telegram import esc
 from .util import fmt_ts, parse_ts
@@ -16,12 +17,22 @@ def status_line(a: dict[str, Any]) -> str:
     return "⚠️ " + "، و".join(p) if p else "✅ تحليل كامل"
 
 
-def mins(a: str, b: str) -> str:
-    """Minute range. ASCII '-' keeps the numbers in order inside right-to-left text."""
+def mins(a: str, b: str, lesson: dict[str, Any] | None = None) -> str:
+    """Minute range. ASCII '-' keeps the numbers in order inside right-to-left text.
+
+    For a lesson recorded in several videos the times are inside the named video.
+    """
+    (n1, t1), (n2, t2) = split_range(lesson, a, b)
+    if n1:
+        return f"فيديو {n1}، {t1}-{t2}" if n1 == n2 else f"من فيديو {n1} عند {t1} لفيديو {n2} عند {t2}"
     sa, sb = parse_ts(a), parse_ts(b)
     if sb - sa < 120:
         return f"{fmt_ts(sa)}-{fmt_ts(sb)}"
     return f"د {int(sa // 60)}-{int(round(sb / 60))}"
+
+
+def minute(a: dict[str, Any], t: Any) -> str:
+    return at(a, t) if split(a, t)[0] else f"د {int(parse_ts(t) // 60)}"
 
 
 def label(a: dict[str, Any]) -> str:
@@ -34,25 +45,27 @@ def lesson_brief(a: dict[str, Any]) -> str:
     L = [f"📘 <b>{esc(a.get('title'))}</b>",
          f"👤 {esc(a.get('person'))} ({ROLE.get(a.get('role'), a.get('role', ''))}) | ⏱ {h}:{m:02d} | {esc(a.get('track'))}",
          status_line(a), ""]
+    if videos_list(a):
+        L += ["<b>المحاضرة متسجلة في كذا فيديو</b>"] + [f"• {esc(x)}" for x in videos_list(a)] + [""]
     if a.get("summary"):
         L += ["<b>الخلاصة</b>", esc(a["summary"]), ""]
     L.append("<b>الخط الزمني (اتفرج على إيه وفين)</b>")
     for p in a.get("timeline", []):
         star = "⭐ " if p.get("importance") == "high" else ""
-        L.append(f"• <b>{mins(p['start'], p['end'])}</b>: {star}{esc(p['title'])}")
+        L.append(f"• <b>{mins(p['start'], p['end'], a)}</b>: {star}{esc(p['title'])}")
         for s in p.get("subpoints", [])[:4]:
             L.append(f"   ◦ {esc(s)}")
     if a.get("tasks"):
         L += ["", "<b>📝 التاسكات</b>"]
         for t in a["tasks"]:
             dl = f" (التسليم: {esc(t['deadline'])})" if t.get("deadline") else ""
-            L.append(f"• {esc(t['text'])}{dl} — د {int(parse_ts(t.get('time', 0)) // 60)}")
+            L.append(f"• {esc(t['text'])}{dl} — {minute(a, t.get('time', 0))}")
     if a.get("screen_only"):
         L += ["", "<b>👀 اتعرض على الشاشة ومتشرحش بالكلام</b>"]
-        L += [f"• د {int(parse_ts(x.get('time', 0)) // 60)}: {esc(x['text'])}" for x in a["screen_only"][:8]]
+        L += [f"• {minute(a, x.get('time', 0))}: {esc(x['text'])}" for x in a["screen_only"][:8]]
     if a.get("said_only"):
         L += ["", "<b>🎧 اتشرح بالكلام بس (مفيش حاجة على الشاشة)</b>"]
-        L += [f"• د {int(parse_ts(x.get('time', 0)) // 60)}: {esc(x['text'])}" for x in a["said_only"][:8]]
+        L += [f"• {minute(a, x.get('time', 0))}: {esc(x['text'])}" for x in a["said_only"][:8]]
     if a.get("terms"):
         L += ["", "<b>📚 مصطلحات</b>"]
         L += [f"• <code>{esc(t['term'])}</code> {('— ' + esc(t['meaning'])) if t.get('meaning') else ''}"
@@ -80,7 +93,7 @@ def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
     if c.get("missing_from_mine"):
         for m in c["missing_from_mine"]:
             star = "⭐ " if m.get("importance") == "high" else ""
-            L.append(f"• {star}{esc(m.get('point'))}\n   ↳ {lab(m.get('from_lesson'))}، {mins(m.get('start', '0'), m.get('end', '0'))}")
+            L.append(f"• {star}{esc(m.get('point'))}\n   ↳ {lab(m.get('from_lesson'))}، {mins(m.get('start', '0'), m.get('end', '0'), lessons.get(m.get('from_lesson')))}")
     else:
         L.append("• ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "• مفيش حاجة مهمة ناقصة 👌")
     if c.get("only_in_mine"):
@@ -110,7 +123,7 @@ def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
             L.append(f"• ليه: {esc(v['why'])}")
     if c.get("watch_list"):
         L += ["", "<b>▶️ اتفرج على دول</b>"]
-        L += [f"• {lab(w.get('lesson'))}، {mins(w.get('start', '0'), w.get('end', '0'))}: {esc(w.get('why'))}"
+        L += [f"• {lab(w.get('lesson'))}، {mins(w.get('start', '0'), w.get('end', '0'), lessons.get(w.get('lesson')))}: {esc(w.get('why'))}"
               for w in c["watch_list"][:8]]
     return "\n".join(L)
 

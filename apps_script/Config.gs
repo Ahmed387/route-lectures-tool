@@ -17,6 +17,7 @@ const CFG = {
   WORKFLOW: 'analyze.yml',
   BRANCH: 'main',
   STABLE_MINUTES: 20,        // video size must stay the same this long before it counts as uploaded
+  MAX_DEPTH: 4,              // how many folder levels under an engineer are searched for lessons
   STUCK_HOURS: 7,            // a job with no answer after this is reported as stuck
   MATCH_MIN: 0.25,           // minimum similarity to suggest a matching lesson
   TOPIC_MIN: 0.18,           // minimum similarity for "compare on a topic"

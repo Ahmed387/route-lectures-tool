@@ -32,7 +32,7 @@ function makeWorld() {
   }
   function meta(f) {
     const m = { id: f.id, name: f.name, mimeType: f.mimeType, createdTime: f.createdTime, modifiedTime: f.modifiedTime };
-    if (f.mimeType !== FOLDER) { m.size = String(f.size != null ? f.size : f.data.length); if (f.md5 !== false) m.md5Checksum = 'md5'; }
+    if (f.mimeType !== FOLDER) { m.size = String(f.size != null ? f.size : f.data.length); if (f.md5 !== false) m.md5Checksum = f.md5Checksum || 'md5'; }
     return m;
   }
 
