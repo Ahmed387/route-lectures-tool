@@ -16,28 +16,39 @@ function activeJobFor_(st, lessonId) {
   });
 }
 
+/** Why these lessons can't be analyzed now ('' when they can). */
+function blockedReason_(st, ids) {
+  for (let i = 0; i < ids.length; i++) {
+    const l = st.lessons[ids[i]];
+    if (!l || !l.video) return 'فيه محاضرة من غير فيديو.';
+    if (!l.ready) return 'الفيديو بتاع «' + esc_(l.title) + '» لسه بيترفع. هنبهك أول ما يخلص.';
+    if (activeJobFor_(st, ids[i])) return '«' + esc_(l.title) + '» بتتحلل دلوقتي في تشغيلة تانية، استنى نتيجتها.';
+  }
+  return '';
+}
+
 /**
  * briefIds: lessons whose brief + full PDF should be sent.
- * compare: null or {baseline:[ids], others:[ids], topic:''}
+ * compare: null, or one {baseline:[ids], others:[ids], topic:''}, or a list of them
  * Returns {ok, jobId, error}
  */
 function startJob_(st, briefIds, compare, opts) {
   opts = opts || {};
   const all = [];
   (briefIds || []).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
-  if (compare) compare.baseline.concat(compare.others).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
+  const compares = [].concat(compare || []);
+  compares.forEach(function (c) {
+    c.baseline.concat(c.others).forEach(function (id) { if (all.indexOf(id) < 0) all.push(id); });
+  });
   if (!all.length && opts.type !== 'export_all' && opts.type !== 'map') return { ok: false, error: 'مفيش محاضرات متختارة.' };
-  for (let i = 0; i < all.length; i++) {
-    const l = st.lessons[all[i]];
-    if (!l || !l.video) return { ok: false, error: 'فيه محاضرة من غير فيديو.' };
-    if (!l.ready) return { ok: false, error: 'الفيديو بتاع «' + esc_(l.title) + '» لسه بيترفع. هنبهك أول ما يخلص.' };
-    if (activeJobFor_(st, all[i])) return { ok: false, error: '«' + esc_(l.title) + '» بتتحلل دلوقتي في تشغيلة تانية، استنى نتيجتها.' };
-  }
+  const blocked = blockedReason_(st, all);
+  if (blocked) return { ok: false, error: blocked };
   const jobId = newId_('j');
   const spec = { job_id: jobId, type: opts.type || 'analyze', chat_id: st.owner_chat_id,
     results_folder_id: st.results_id, force: !!opts.force, store_pdf: st.settings.store_pdf !== false,
     lessons: all.map(function (id) { return lessonSpec_(st, id, (briefIds || []).indexOf(id) >= 0); }),
-    compare: compare || null };
+    compare: compares[0] || null };
+  if (compares.length > 1) spec.compares = compares;
   if (opts.map) spec.map = opts.map;
   st.jobs[jobId] = { id: jobId, spec: spec, status: 'dispatched', created: new Date().toISOString() };
   all.forEach(function (id) {

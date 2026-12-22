@@ -3,12 +3,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from .quality import problems
 from .telegram import esc
 from .util import fmt_ts, parse_ts
 
 ROLE = {"lecturer": "محاضر", "mentor": "منتور"}
-STATUS = {"full": "✅ تحليل كامل", "partial": "⚠️ جزء من التحليل اتعمل من غير ذكاء اصطناعي",
-          "no_ai": "⚠️ تحليل مبسط من غير ذكاء اصطناعي (كل الخدمات كانت واقفة)"}
+INCOMPLETE = "فيه محاضرة في المقارنة تحليلها مش كامل، فممكن يكون فيه نقط ناقصة مش ظاهرة هنا."
+
+
+def status_line(a: dict[str, Any]) -> str:
+    p = problems(a)
+    return "⚠️ " + "، و".join(p) if p else "✅ تحليل كامل"
 
 
 def mins(a: str, b: str) -> str:
@@ -28,7 +33,7 @@ def lesson_brief(a: dict[str, Any]) -> str:
     h, m = divmod(int(dur // 60), 60)
     L = [f"📘 <b>{esc(a.get('title'))}</b>",
          f"👤 {esc(a.get('person'))} ({ROLE.get(a.get('role'), a.get('role', ''))}) | ⏱ {h}:{m:02d} | {esc(a.get('track'))}",
-         STATUS.get(a.get("status"), ""), ""]
+         status_line(a), ""]
     if a.get("summary"):
         L += ["<b>الخلاصة</b>", esc(a["summary"]), ""]
     L.append("<b>الخط الزمني (اتفرج على إيه وفين)</b>")
@@ -58,7 +63,7 @@ def lesson_brief(a: dict[str, Any]) -> str:
 def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
     def lab(lid: str) -> str:
         a = lessons.get(lid)
-        return esc(label(a)) if a else esc(lid)
+        return esc(label(a)) if a else "محاضرة مش محددة"
     topic = c.get("topic") or "المحاضرات المختارة"
     L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
          "محاضرك: " + "، ".join(lab(x) for x in c.get("baseline", [])),
@@ -77,7 +82,7 @@ def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
             star = "⭐ " if m.get("importance") == "high" else ""
             L.append(f"• {star}{esc(m.get('point'))}\n   ↳ {lab(m.get('from_lesson'))}، {mins(m.get('start', '0'), m.get('end', '0'))}")
     else:
-        L.append("• مفيش حاجة مهمة ناقصة 👌")
+        L.append("• ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "• مفيش حاجة مهمة ناقصة 👌")
     if c.get("only_in_mine"):
         L += ["", "<b>➕ محاضرك شرحه وهما لأ</b>"]
         L += [f"• {esc(m.get('point'))}" for m in c["only_in_mine"][:8]]
@@ -117,8 +122,8 @@ def lesson_note(a: dict[str, Any]) -> str:
     L = [f"📘 <b>{esc(a.get('title'))}</b>",
          f"👤 {esc(a.get('person'))} ({ROLE.get(a.get('role'), a.get('role', ''))}) | ⏱ {h}:{m:02d}"
          + (f" | {esc(a.get('track'))}" if a.get("track") else "")]
-    if a.get("status") and a.get("status") != "full":
-        L.append(STATUS.get(a.get("status"), ""))
+    if problems(a):
+        L.append(status_line(a))
     n_tasks = len(a.get("tasks") or [])
     L.append("البريف كامل بالشرح المبسط والخط الزمني في الـ PDF 👇"
              + (f"\n📝 فيه {n_tasks} تاسك مطلوب." if n_tasks else ""))
@@ -129,7 +134,10 @@ def compare_note(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
     topic = c.get("topic") or "المحاضرات المختارة"
     miss = len(c.get("missing_from_mine") or [])
     L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
-         ("❗ فيه " + str(miss) + " نقطة محاضرك مقالهاش") if miss else "👌 مفيش حاجة مهمة ناقصة عند محاضرك"]
+         ("❗ فيه " + str(miss) + " نقطة محاضرك مقالهاش") if miss
+         else "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "👌 مفيش حاجة مهمة ناقصة عند محاضرك"]
+    if c.get("incomplete"):
+        L.append("⚠️ " + INCOMPLETE)
     if c.get("source") == "extractive":
         L.append("⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.")
     L.append("التفاصيل كلها في الـ PDF 👇")

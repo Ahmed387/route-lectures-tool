@@ -8,6 +8,7 @@ from typing import Any
 from . import prompts
 from .llm import AllFailed, Chain
 from .media import Keyframe
+from .quality import WEAK_MODELS
 from .textutil import cosine, keywords, tokens
 from .transcribe import Transcript
 from .util import fmt_ts, log, parse_ts
@@ -203,7 +204,9 @@ def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames:
                            "tip": str(t.get("tip") or "").strip()})
     track = str(red.get("track") or "").strip() or guess_track(all_text)
     sources = sorted({c["source"] for c in chunks} | {red_src})
-    status = "full" if "extractive" not in sources else ("partial" if used_ai else "no_ai")
+    status = "partial" if used_ai else "no_ai"
+    if not tr.missing and not set(sources) & (WEAK_MODELS | {"extractive"}):
+        status = "full"
     return {
         "schema": 1,
         "lesson_id": lesson.get("lesson_id"),
@@ -211,6 +214,7 @@ def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames:
         "is_mine": bool(lesson.get("is_mine")),
         "duration_sec": round(total),
         "status": status, "sources": sources,
+        "audio_missing": [{"start": round(s), "end": round(e)} for s, e in tr.missing],
         "summary": str(red.get("summary", "")),
         "track": track,
         "topics": topics,

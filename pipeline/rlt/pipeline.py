@@ -15,6 +15,7 @@ from .config import Config
 from .docs import any_text
 from .drive import GOOGLE_DOC, GOOGLE_SLIDES, Drive
 from .llm import Chain
+from .quality import is_complete, problems
 from .telegram import Telegram, esc
 from .transcribe import transcribe
 from .util import log
@@ -105,7 +106,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             lid = lesson["lesson_id"]
             name = f"analysis_{lid}.json"
             stored = None if job.get("force") else drive.read_json(results, name)
-            if stored and stored.get("status") == "full":
+            if stored and is_complete(stored):
                 analyses[lid] = stored
                 log(f"lesson {n}: using stored analysis")
                 if lesson.get("send_brief"):
@@ -135,20 +136,21 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                         drive.upload(results, f"lecture_{lid}.pdf", fh.read(), "application/pdf")
             shutil.rmtree(os.path.join(wd, "audio"), ignore_errors=True)
 
-        cmp_spec = job.get("compare")
-        if cmp_spec:
+        specs = job.get("compares") or ([job["compare"]] if job.get("compare") else [])
+        for i, cmp_spec in enumerate(specs):
+            cname = f"compare_{job_id}" + (f"_{i + 1}" if i else "")
             base = [analyses[x] for x in cmp_spec.get("baseline", []) if x in analyses]
             others = [analyses[x] for x in cmp_spec.get("others", []) if x in analyses]
             if base and others:
                 c = compare(chain, base, others, cmp_spec.get("topic", ""))
                 c["job_id"] = job_id
-                drive.upload_json(results, f"compare_{job_id}.json", c)
-                p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"compare_{job_id}.pdf"))
+                drive.upload_json(results, f"{cname}.json", c)
+                p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"{cname}.pdf"))
                 tg.send(brief.compare_note(c, analyses))
                 tg.send_file(p, "المقارنة كاملة")
                 if cfg.store_pdf_in_drive:
                     with open(p, "rb") as fh:
-                        drive.upload(results, f"compare_{job_id}.pdf", fh.read(), "application/pdf")
+                        drive.upload(results, f"{cname}.pdf", fh.read(), "application/pdf")
                 summary["compare"] = {"source": c["source"], "missing": len(c["missing_from_mine"]),
                                       "same_track": c.get("same_track", True)}
             else:
@@ -158,12 +160,13 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             old = drive.read_json(results, "glossary.json")
             drive.upload_json(results, "glossary.json", _merge_glossary(old, list(analyses.values())))
 
-        statuses = {a.get("status") for a in analyses.values()}
         if chain.used == {} and chain.errors:
             tg.send("🚨 <b>كل خدمات الذكاء الاصطناعي فشلت في التشغيلة دي.</b>\n"
                     "النتيجة اتعملت بطريقة مبسطة. اتأكد من المفاتيح أو جرب تاني بعد شوية من «⚙️ الإعدادات ← إعادة تحليل».")
-        elif statuses - {"full"}:
-            tg.send("⚠️ جزء من التحليل اتعمل من غير ذكاء اصطناعي (الخدمات كانت مشغولة). تقدر تعيد تحليل المحاضرة بعدين.")
+        else:
+            weak = [f"• {esc(brief.label(a))}: {'، و'.join(problems(a))}" for a in analyses.values() if not is_complete(a)]
+            if weak:
+                tg.send("⚠️ <b>تحليل مش كامل:</b>\n" + "\n".join(weak) + "\nتقدر تعيد تحليل المحاضرة بعدين.")
         summary["providers"] = dict(chain.used)
         summary["minutes"] = round((time.time() - started) / 60, 1)
         bridge.done(job_id, summary)

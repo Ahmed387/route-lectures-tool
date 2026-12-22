@@ -10,11 +10,13 @@ import io
 import re
 from typing import Any
 
+from .brief import INCOMPLETE
+from .quality import problems
 from .util import fmt_ts, parse_ts
 
 ROLE = {"lecturer": "محاضر", "mentor": "منتور"}
 IMP = {"high": ("مهم جدًا", "hi"), "medium": ("مهم", "md"), "low": ("ثانوي", "lo")}
-_LATIN_RUN = re.compile(r"([A-Za-z_=$#@<>{}\[\]()*/+\-.,:;'\"!%&|\\0-9][A-Za-z0-9_=$#@<>{}\[\]()*/+\-.,:;'\"!%&|\\ ]*"
+_LATIN_RUN = re.compile(r"([A-Za-z_=$#@<>{}\[\]()*/+\-.'\"!%&|\\0-9][A-Za-z0-9_=$#@<>{}\[\]()*/+\-.,:;'\"!%&|\\ ]*"
                         r"[A-Za-z0-9_)\]}\"'%?!])")
 
 CSS = """
@@ -42,7 +44,7 @@ code { font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt; background: #
          border-radius: 14px; padding: 16px 20px 14px; margin-bottom: 14px; }
 .cover .kicker { font-size: 9pt; opacity: .85; letter-spacing: .3px; }
 .cover h1 { font-size: 21pt; line-height: 1.45; margin: 2px 0 8px; }
-.chips span { display: inline-block; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35);
+.chips > span { display: inline-block; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35);
               border-radius: 20px; padding: 1px 10px; margin: 0 0 4px 6px; font-size: 9pt; }
 .warn { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; border-radius: 8px; padding: 6px 10px;
         margin-bottom: 10px; font-size: 9.6pt; }
@@ -159,7 +161,11 @@ def e(s: Any) -> str:
     """Escape, and keep formulas and English runs left-to-right inside Arabic text."""
     raw = str(s or "")
     if not re.search(r"[\u0600-\u06FF]", raw):
-        return html.escape(raw, quote=False)
+        text = html.escape(raw, quote=False)
+        if not re.search(r"[A-Za-z]", raw):
+            return text
+        # All-English text in a right-to-left page: "01-Orientation" would show as "Orientation-01".
+        return f'<span class="ltr">{text}</span>' if len(raw) <= 80 else f"\u200e{text}\u200e"
     out, i = [], 0
     for m in _FORMULA_START.finditer(raw):
         if m.start() < i:
@@ -274,9 +280,9 @@ def lesson_html(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int =
              f"📚 {e(a.get('track'))}" if a.get("track") else "",
              f"📅 <span class='ltr'>{e(str(a.get('date', ''))[:10])}</span>" if a.get("date") else ""]
     s = [_cover("بريف المحاضرة", a.get("title", ""), chips)]
-    if a.get("status") and a.get("status") != "full":
-        s.append("<div class='warn'>⚠️ جزء من التحليل اتعمل من غير ذكاء اصطناعي (الخدمات كانت مشغولة)، "
-                 "فممكن يكون أقل دقة. تقدر تعيد التحليل من البوت.</div>")
+    p = problems(a)
+    if p:
+        s.append(f"<div class='warn'>⚠️ {'، و'.join(p)}، فممكن يكون أقل دقة. تقدر تعيد التحليل من البوت.</div>")
     if a.get("summary"):
         s.append(f"<section>{_h2('💡', 'المحاضرة دي باختصار')}<div class='summary'>{e(a['summary'])}</div></section>")
     if a.get("key_takeaways"):
@@ -354,15 +360,17 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
 def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str) -> str:
     def lab(lid: Any) -> str:
         x = lessons.get(lid)
-        return e(f"{x.get('person', '')} – {x.get('title', '')}") if x else e(lid)
+        return e(f"{x.get('person', '')} – {x.get('title', '')}") if x else "محاضرة مش محددة"
 
     s = [_cover("مقارنة محاضرات", "مقارنة: " + (c.get("topic") or "المحاضرات المختارة"),
                 ["محاضرك: " + "، ".join(lab(x) for x in c.get("baseline", [])),
                  "قصاده: " + "، ".join(lab(x) for x in c.get("others", []))])]
     if c.get("source") == "extractive":
         s.append("<div class='warn'>⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.</div>")
+    if c.get("incomplete"):
+        s.append(f"<div class='warn'>⚠️ {INCOMPLETE}</div>")
     v = c.get("verdict") or {}
-    if v:
+    if any(v.values()):
         s.append(f"<section>{_h2('🏁', 'الخلاصة')}<div class='verdict'>"
                  + (f"<div><b>الأشمل</b><br>{lab(v['fuller'])}</div>" if v.get("fuller") else "")
                  + (f"<div><b>الأبسط والأوضح</b><br>{lab(v['clearer'])}</div>" if v.get("clearer") else "")
@@ -377,8 +385,9 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
     s.append(f"<section class='miss'>{_h2('❗', 'اللي محاضرك مقالوش والباقيين قالوه')}" +
              ("".join(f"<div>{badge(m.get('importance'))} {e(m.get('point'))}"
                       + (f"<div class='muted'>{lab(m['from_lesson'])} • {rng(m.get('start', 0), m.get('end', 0))}</div>"
-                         if m.get("from_lesson") else "") + "</div>" for m in miss)
-              or "<div>مفيش حاجة مهمة ناقصة 👌</div>") + "</section>")
+                         if m.get("from_lesson") else "<div class='muted'>المحاضرة مش محددة</div>") + "</div>" for m in miss)
+              or ("<div>ملقتش حاجة ناقصة في اللي اتحلل</div>" if c.get("incomplete")
+                  else "<div>مفيش حاجة مهمة ناقصة 👌</div>")) + "</section>")
     if c.get("only_in_mine"):
         s.append(f"<section class='tasks'>{_h2('✅', 'محاضرك شرحه وهما لأ')}" +
                  "".join(f"<div>{e(m.get('point'))} {rng(m.get('start', 0), m.get('end', 0))}</div>" for m in c["only_in_mine"])

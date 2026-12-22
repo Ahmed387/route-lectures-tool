@@ -19,7 +19,7 @@ function makeWorld() {
 
   const FOLDER = 'application/vnd.google-apps.folder';
   W.addFile = function (name, mime, parent, extra) {
-    const id = 'F' + crypto.randomBytes(9).toString('hex');
+    const id = '1' + crypto.randomBytes(16).toString('hex'); // 33 characters, like real Drive ids
     W.files[id] = Object.assign({ id, name, mimeType: mime, parents: parent ? [parent] : [], data: '',
       createdTime: new RealDate().toISOString(), modifiedTime: new RealDate().toISOString() }, extra || {});
     return id;

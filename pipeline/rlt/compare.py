@@ -1,11 +1,14 @@
 """Compare stored lesson analyses. Baseline = the student's own lecturer/mentor."""
 from __future__ import annotations
 
+import difflib
 import json
+import re
 from typing import Any
 
 from . import prompts
 from .llm import AllFailed, Chain
+from .quality import is_complete
 from .textutil import cosine
 from .util import fmt_ts, parse_ts
 
@@ -67,6 +70,27 @@ def extractive_compare(base: list[dict[str, Any]], others: list[dict[str, Any]])
     }
 
 
+def _alias(i: int) -> str:
+    return f"LEC{i + 1}"
+
+
+def _resolver(allx: list[dict[str, Any]]):
+    """Maps whatever the AI wrote as a lesson id to a real id, or "" when it can't be known.
+
+    Models get short names (LEC1, LEC2) because they garble 33-character Drive ids.
+    """
+    ids = [a["lesson_id"] for a in allx]
+    known = {i.lower(): i for i in ids} | {_alias(n).lower(): i for n, i in enumerate(ids)}
+
+    def resolve(x: Any) -> str:
+        s = str(x or "").strip().lower()
+        if s in known:
+            return known[s]
+        near = difflib.get_close_matches(s, [i.lower() for i in ids], n=1, cutoff=0.8) if len(s) >= 15 else []
+        return known[near[0]] if near else ""
+    return resolve
+
+
 def _validate(d: Any) -> None:
     if not isinstance(d, dict) or "missing_from_mine" not in d:
         raise ValueError("compare shape")
@@ -75,7 +99,12 @@ def _validate(d: Any) -> None:
 def compare(chain: Chain, base: list[dict[str, Any]], others: list[dict[str, Any]],
             topic: str = "") -> dict[str, Any]:
     lectures = [_compact(a, True) for a in base] + [_compact(a, False) for a in others]
-    ids = {a["lesson_id"] for a in base + others}
+    allx = base + others
+    for i, lec in enumerate(lectures):
+        lec["lesson_id"] = _alias(i)
+    resolve = _resolver(allx)
+    other_ids = [a["lesson_id"] for a in others]
+    names = {_alias(i): f"{a.get('person', '')} – {a.get('title', '')}" for i, a in enumerate(allx)}
     payload = json.dumps(lectures, ensure_ascii=False)[:90000]
     try:
         res, src = chain.ask_json(prompts.SYSTEM,
@@ -83,30 +112,48 @@ def compare(chain: Chain, base: list[dict[str, Any]], others: list[dict[str, Any
                                   validate=_validate)
     except AllFailed:
         res, src = extractive_compare(base, others), "extractive"
-    # Clean up: keep only known lesson ids and normalized times.
-    def fix(rows, key):
+    # Clean up: real lesson ids and normalized times. A point is never dropped because of a bad id.
+    def say(x: Any) -> str:
+        """The AI may mention LEC2 inside a sentence; show the lecturer instead."""
+        return re.sub(r"\bLEC\d+\b", lambda m: names.get(m.group(0), m.group(0)), str(x or ""))
+
+    def fix(rows: Any, key: str, text: str, only: list[str] | None = None) -> list[dict[str, Any]]:
         out = []
-        for r in rows or []:
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, str):
+                r = {text: r}
             if not isinstance(r, dict):
                 continue
-            if key and r.get(key) not in ids:
-                continue
+            for k in ("point", "text", "why", "note", "difference"):
+                if k in r:
+                    r[k] = say(r[k])
+            if key:
+                lid = resolve(r.get(key))
+                if only is not None and lid not in only:
+                    lid = only[0] if len(only) == 1 else ""
+                r[key] = lid
             for tk in ("start", "end"):
                 if tk in r:
                     r[tk] = fmt_ts(parse_ts(r[tk]))
             out.append(r)
         return out
-    res["missing_from_mine"] = fix(res.get("missing_from_mine"), "from_lesson")
-    res["only_in_mine"] = fix(res.get("only_in_mine"), "lesson")
-    res["watch_list"] = fix(res.get("watch_list"), "lesson")
-    tasks = res.get("tasks") or {}
-    res["tasks"] = {"required": fix(tasks.get("required"), ""), "practice": fix(tasks.get("practice"), "")}
-    res.setdefault("explained_differently", [])
-    res.setdefault("verdict", {})
-    res.setdefault("tracks", [])
+    res["missing_from_mine"] = fix(res.get("missing_from_mine"), "from_lesson", "point", other_ids)
+    res["only_in_mine"] = fix(res.get("only_in_mine"), "lesson", "point")
+    # "Watch this" is useless without knowing which video.
+    res["watch_list"] = [w for w in fix(res.get("watch_list"), "lesson", "why") if w["lesson"]]
+    res["explained_differently"] = fix(res.get("explained_differently"), "", "point")
+    tasks = res.get("tasks") if isinstance(res.get("tasks"), dict) else {}
+    res["tasks"] = {"required": fix(tasks.get("required"), "lesson", "text"),
+                    "practice": fix(tasks.get("practice"), "lesson", "text", other_ids)}
+    v = res.get("verdict") if isinstance(res.get("verdict"), dict) else {}
+    res["verdict"] = {"fuller": resolve(v.get("fuller")), "clearer": resolve(v.get("clearer")), "why": say(v.get("why"))}
+    res["tracks"] = [{**t, "summary": say(t.get("summary")),
+                      "lessons": [x for x in map(resolve, t.get("lessons") or []) if x]}
+                     for t in res.get("tracks") or [] if isinstance(t, dict)]
     res.setdefault("same_track", True)
     res["source"] = src
     res["topic"] = topic
     res["baseline"] = [a["lesson_id"] for a in base]
-    res["others"] = [a["lesson_id"] for a in others]
+    res["others"] = other_ids
+    res["incomplete"] = [a["lesson_id"] for a in allx if not is_complete(a)]
     return res

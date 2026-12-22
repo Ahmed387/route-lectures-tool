@@ -29,6 +29,7 @@ class Segment:
 class Transcript:
     segments: list[Segment] = field(default_factory=list)
     engines: list[str] = field(default_factory=list)
+    missing: list[tuple[float, float]] = field(default_factory=list)  # (start, end) of audio nobody could transcribe
 
     def text_between(self, a: float, b: float) -> str:
         return " ".join(s.text for s in self.segments if s.start < b and s.end > a)
@@ -174,6 +175,7 @@ def transcribe(cfg: Config, chunks: list[AudioChunk]) -> Transcript:
         if got is None:
             log(f"asr: chunk {ch.index} has no transcript")
             tr.engines.append("none")
+            tr.missing.append((ch.start, ch.end))
             continue
         tr.segments.extend(got)
     tr.segments.sort(key=lambda s: s.start)
