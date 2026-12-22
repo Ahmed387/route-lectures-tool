@@ -128,17 +128,24 @@ def extractive_reduce(chunks: list[dict[str, Any]], all_text: str) -> dict[str, 
 
 # ---------- main ----------
 
+def _windows(start: float, end: float, size: int) -> list[tuple[float, float]]:
+    dur = end - start
+    n = max(1, int(dur // size) + (1 if dur % size > 5 else 0))
+    return [(start + i * size, end if i == n - 1 else start + (i + 1) * size) for i in range(n)]
+
+
 def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames: list[Keyframe],
                    docs_text: str, total: float, chunk_seconds: int,
-                   images_per_chunk: int = 4) -> dict[str, Any]:
+                   images_per_chunk: int = 4, parts: list[tuple[float, float]] | None = None) -> dict[str, Any]:
+    """parts: (start, end) of each video on the running clock; no window crosses from one video to the next."""
     title = lesson.get("title", "")
     person = lesson.get("person", "")
     role = "محاضر" if lesson.get("role") == "lecturer" else "منتور"
     chunks: list[dict[str, Any]] = []
     used_ai = 0
-    n = max(1, int(total // chunk_seconds) + (1 if total % chunk_seconds > 5 else 0))
-    for i in range(n):
-        a, b = i * chunk_seconds, (total if i == n - 1 else min(total, (i + 1) * chunk_seconds))
+    windows = [w for s, e in parts or [(0, total)] for w in _windows(s, e, chunk_seconds)]
+    n = len(windows)
+    for i, (a, b) in enumerate(windows):
         docs = ""
         if i == 0 and docs_text:
             docs = "\nSlides / files of this lesson (excerpt):\n" + docs_text[:3000] + "\n"

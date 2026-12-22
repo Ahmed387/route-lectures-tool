@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         lid = args.lesson_id or os.path.splitext(os.path.basename(args.video))[0]
         lesson = {"lesson_id": lid, "title": args.title, "person": args.person, "role": args.role}
         wd = os.path.join(args.out, f"work_{lid}")
-        a, shots = process_media(cfg, chain, lesson, args.video, args.docs, wd)
+        a, shots = process_media(cfg, chain, lesson, [args.video], args.docs, wd)
         with open(os.path.join(args.out, f"analysis_{lid}.json"), "w", encoding="utf-8") as fh:
             json.dump(a, fh, ensure_ascii=False, indent=1)
         with open(os.path.join(args.out, f"brief_{lid}.html.txt"), "w", encoding="utf-8") as fh:

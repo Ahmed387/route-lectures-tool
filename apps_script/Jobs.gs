@@ -5,7 +5,14 @@ function lessonSpec_(st, id, sendBrief) {
   const e = st.engineers[l.eng] || {};
   return { lesson_id: id, title: l.title, person: e.name || '', role: e.role || 'lecturer',
     is_mine: l.eng === st.my_lecturer || l.eng === st.my_mentor, date: l.date || '',
-    video: { id: l.video.id, name: l.video.name }, docs: l.docs || [], send_brief: !!sendBrief };
+    video: { id: l.video.id, name: l.video.name },
+    videos: lessonParts_(l), docs: l.docs || [], send_brief: !!sendBrief };
+}
+
+function lessonParts_(l) {
+  return (l.videos && l.videos.length ? l.videos : [l.video]).map(function (v) {
+    return { id: v.id, name: v.name, md5: v.md5 || '' };
+  });
 }
 
 function activeJobFor_(st, lessonId) {
@@ -116,6 +123,11 @@ function applyDone_(st, jobId, result) {
     l.track = r.track || l.track;
     l.topics = (r.topics || []).slice(0, 15);
     l.tasks = r.tasks;
+    // A part was added while this ran: what was analyzed is no longer the whole lesson.
+    const ran = (j.spec.lessons || []).filter(function (x) { return x.lesson_id === r.lesson_id; })[0];
+    if (l.video && ran && ran.videos && JSON.stringify(ran.videos) !== JSON.stringify(lessonParts_(l))) {
+      l.status = 'new'; l.alerted = false;
+    }
   });
   updateSheet_(st);
 }

@@ -12,7 +12,8 @@ from typing import Any
 
 from .brief import INCOMPLETE
 from .quality import problems
-from .util import fmt_ts, parse_ts
+from .parts import blocks, split, split_range
+from .util import fmt_ts
 
 ROLE = {"lecturer": "محاضر", "mentor": "منتور"}
 IMP = {"high": ("مهم جدًا", "hi"), "medium": ("مهم", "md"), "low": ("ثانوي", "lo")}
@@ -189,9 +190,21 @@ def e(s: Any) -> str:
     return "".join(out)
 
 
-def rng(a: Any, b: Any) -> str:
-    sa, sb = parse_ts(a), parse_ts(b)
-    return f'<span class="t">{fmt_ts(sa)} - {fmt_ts(sb)}</span>'
+def rng(a: Any, b: Any, lesson: dict[str, Any] | None = None) -> str:
+    (n1, t1), (n2, t2) = split_range(lesson, a, b)
+    if n1 != n2:
+        return (f'<span>{_vid(n1)}<span class="t">{t1}</span><br>'
+                f'لحد {_vid(n2)}<span class="t">{t2}</span></span>')
+    return f'<span>{_vid(n1)}<span class="t">{t1} - {t2}</span></span>'
+
+
+def clock(t: Any, lesson: dict[str, Any] | None = None) -> str:
+    n, ts = split(lesson, t)
+    return f"{_vid(n)}<span class='t'>{ts}</span>"
+
+
+def _vid(n: int) -> str:
+    return f"<b class='vid'>فيديو {n}</b> " if n else ""
 
 
 def badge(imp: str) -> str:
@@ -265,7 +278,7 @@ def _topic_cards(a: dict[str, Any]) -> str:
             body += f"<div class='ex'><span class='lbl'>مثال: </span>{e(t['example'])}</div>"
         if t.get("tip"):
             body += f"<div class='tip'><span class='lbl'>خلي بالك: </span>{e(t['tip'])}</div>"
-        out.append(f"<div class='card'><div class='hd'><h3>{e(name)}</h3>{rng(t.get('start', 0), t.get('end', 0))}</div>"
+        out.append(f"<div class='card'><div class='hd'><h3>{e(name)}</h3>{rng(t.get('start', 0), t.get('end', 0), a)}</div>"
                    f"<div class='bd'>{body or '<span class=muted>مفيش تفاصيل زيادة.</span>'}</div></div>")
     return "".join(out)
 
@@ -283,6 +296,11 @@ def lesson_html(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int =
     p = problems(a)
     if p:
         s.append(f"<div class='warn'>⚠️ {'، و'.join(p)}، فممكن يكون أقل دقة. تقدر تعيد التحليل من البوت.</div>")
+    vids = a.get("parts") or []
+    if len(vids) > 1:
+        s.append(f"<section>{_h2('🎬', 'المحاضرة متسجلة في كذا فيديو')}" + "".join(
+            f"<div>{_vid(i + 1)}<span class='t'>{fmt_ts(p['end'] - p['start'])}</span> "
+            f"<span class='ltr'>{html.escape(p.get('name') or '')}</span></div>" for i, p in enumerate(vids)) + "</section>")
     if a.get("summary"):
         s.append(f"<section>{_h2('💡', 'المحاضرة دي باختصار')}<div class='summary'>{e(a['summary'])}</div></section>")
     if a.get("key_takeaways"):
@@ -290,7 +308,7 @@ def lesson_html(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int =
                  "".join(f"<div>{e(x)}</div>" for x in a["key_takeaways"][:7]) + "</div></section>")
     tl = a.get("timeline", [])
     if tl:
-        rows = "".join(f"<tr><td>{rng(p['start'], p['end'])}</td><td>{e(p.get('title'))}</td><td>{badge(p.get('importance'))}</td></tr>"
+        rows = "".join(f"<tr><td>{rng(p['start'], p['end'], a)}</td><td>{e(p.get('title'))}</td><td>{badge(p.get('importance'))}</td></tr>"
                        for p in tl)
         s.append(f"<section>{_h2('🕒', 'الخط الزمني: اتفرج على إيه وفين')}<table><thead><tr><th style='width:22%'>الوقت</th>"
                  f"<th>الجزء</th><th style='width:15%'>الأهمية</th></tr></thead><tbody>{rows}</tbody></table></section>")
@@ -301,15 +319,15 @@ def lesson_html(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int =
         s.append(f"<section class='tasks'>{_h2('📝', 'التاسكات المطلوبة')}" +
                  "".join(f"<div>{e(t.get('text'))}"
                          + (f" <span class='dl'>• التسليم: {e(t['deadline'])}</span>" if t.get("deadline") else "")
-                         + (f" <span class='muted'>(اتقال عند <span class='t'>{fmt_ts(parse_ts(t['time']))}</span>)</span>" if t.get("time") else "")
+                         + (f" <span class='muted'>(اتقال عند {clock(t['time'], a)})</span>" if t.get("time") else "")
                          + "</div>" for t in a["tasks"]) + "</section>")
     if a.get("screen_only"):
         s.append(f"<section class='gap screen'>{_h2('👀', 'اتعرض على الشاشة ومتشرحش بالكلام')}" +
-                 "".join(f"<div><span class='t'>{fmt_ts(parse_ts(x.get('time', 0)))}</span> {e(x.get('text'))}</div>"
+                 "".join(f"<div>{clock(x.get('time', 0), a)} {e(x.get('text'))}</div>"
                          for x in a["screen_only"][:10]) + "</section>")
     if a.get("said_only"):
         s.append(f"<section class='gap said'>{_h2('🎧', 'اتشرح بالكلام بس (مفيش حاجة على الشاشة)')}" +
-                 "".join(f"<div><span class='t'>{fmt_ts(parse_ts(x.get('time', 0)))}</span> {e(x.get('text'))}</div>"
+                 "".join(f"<div>{clock(x.get('time', 0), a)} {e(x.get('text'))}</div>"
                          for x in a["said_only"][:10]) + "</section>")
     if a.get("terms"):
         rows = "".join(f"<tr><td><code>{html.escape(str(t.get('term', '')))}</code></td><td>{e(t.get('meaning'))}</td></tr>"
@@ -330,24 +348,23 @@ def _appendix(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int) ->
     shots = sorted(shots, key=lambda x: x["t"])
     segs = a.get("transcript", [])
     total = max([x["end"] for x in segs] + [x["t"] for x in shots] + [a.get("duration_sec", 0)])
-    out, t, si, block = [], 0.0, 0, 120.0
-    while t <= total:
-        text = " ".join(x["text"] for x in segs if t <= x["start"] < t + block)
+    out, si = [], 0
+    for t, t_end in blocks(a, total, 120.0):
+        text = " ".join(x["text"] for x in segs if t <= x["start"] < t_end)
         here = []
-        while si < len(shots) and shots[si]["t"] < t + block:
+        while si < len(shots) and shots[si]["t"] < t_end:
             here.append(shots[si])
             si += 1
         if text or here:
-            part = f"<div class='blk'><span class='t'>{fmt_ts(t)} - {fmt_ts(min(total, t + block))}</span>"
+            part = f"<div class='blk'>{rng(t, min(total, t_end), a)}"
             if text:
                 part += f"<p>{e(text)}</p>"
             part += "</div>"
             for sh in here:
                 src = _img_data(sh["path"])
                 if src:
-                    part += f"<div class='shot'><img src='{src}'><div>لقطة عند <span class='t'>{fmt_ts(sh['t'])}</span></div></div>"
+                    part += f"<div class='shot'><img src='{src}'><div>لقطة عند {clock(sh['t'], a)}</div></div>"
             out.append(part)
-        t += block
     return "".join(out)
 
 
@@ -384,13 +401,13 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
     miss = c.get("missing_from_mine", [])
     s.append(f"<section class='miss'>{_h2('❗', 'اللي محاضرك مقالوش والباقيين قالوه')}" +
              ("".join(f"<div>{badge(m.get('importance'))} {e(m.get('point'))}"
-                      + (f"<div class='muted'>{lab(m['from_lesson'])} • {rng(m.get('start', 0), m.get('end', 0))}</div>"
+                      + (f"<div class='muted'>{lab(m['from_lesson'])} • {rng(m.get('start', 0), m.get('end', 0), lessons.get(m['from_lesson']))}</div>"
                          if m.get("from_lesson") else "<div class='muted'>المحاضرة مش محددة</div>") + "</div>" for m in miss)
               or ("<div>ملقتش حاجة ناقصة في اللي اتحلل</div>" if c.get("incomplete")
                   else "<div>مفيش حاجة مهمة ناقصة 👌</div>")) + "</section>")
     if c.get("only_in_mine"):
         s.append(f"<section class='tasks'>{_h2('✅', 'محاضرك شرحه وهما لأ')}" +
-                 "".join(f"<div>{e(m.get('point'))} {rng(m.get('start', 0), m.get('end', 0))}</div>" for m in c["only_in_mine"])
+                 "".join(f"<div>{e(m.get('point'))} {rng(m.get('start', 0), m.get('end', 0), lessons.get(m.get('lesson')))}</div>" for m in c["only_in_mine"])
                  + "</section>")
     if c.get("explained_differently"):
         rows = "".join(f"<tr><td>{e(m.get('point'))}</td><td>{e(m.get('difference'))}</td></tr>" for m in c["explained_differently"])
@@ -406,7 +423,7 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
                          + (" (مختلف عن المطلوب منك)" if t.get("differs") else "") + "</span></div>"
                          for t in tasks["practice"]) + "</section>")
     if c.get("watch_list"):
-        rows = "".join(f"<tr><td>{lab(w.get('lesson'))}</td><td>{rng(w.get('start', 0), w.get('end', 0))}</td><td>{e(w.get('why'))}</td></tr>"
+        rows = "".join(f"<tr><td>{lab(w.get('lesson'))}</td><td>{rng(w.get('start', 0), w.get('end', 0), lessons.get(w.get('lesson')))}</td><td>{e(w.get('why'))}</td></tr>"
                        for w in c["watch_list"])
         s.append(f"<section>{_h2('🎯', 'اتفرج على دول')}<table><thead><tr><th>المحاضرة</th><th style='width:20%'>الوقت</th>"
                  f"<th>ليه</th></tr></thead><tbody>{rows}</tbody></table></section>")
@@ -414,7 +431,7 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
         a = lessons.get(lid)
         if not a or not a.get("timeline"):
             continue
-        rows = "".join(f"<tr><td>{rng(p['start'], p['end'])}</td><td>{e(p.get('title'))}</td></tr>" for p in a["timeline"])
+        rows = "".join(f"<tr><td>{rng(p['start'], p['end'], a)}</td><td>{e(p.get('title'))}</td></tr>" for p in a["timeline"])
         s.append(f"<section>{_h2('🕒', 'الخط الزمني: ' + a.get('person', '') + ' – ' + a.get('title', ''))}"
                  f"<table><thead><tr><th style='width:22%'>الوقت</th><th>الجزء</th></tr></thead><tbody>{rows}</tbody></table></section>")
     return _render("".join(s), "comparison", path)
@@ -425,7 +442,7 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
 def export_pdf(analyses: list[dict[str, Any]], glossary: list[dict[str, Any]], path: str) -> str:
     s = [_cover("الأرشيف", "أرشيف محاضرات الدبلومة", [f"{len(analyses)} محاضرة", f"{len(glossary)} مصطلح"])]
     for a in sorted(analyses, key=lambda x: (x.get("person", ""), x.get("date", ""))):
-        rows = "".join(f"<tr><td>{rng(p['start'], p['end'])}</td><td>{e(p.get('title'))}</td></tr>" for p in a.get("timeline", []))
+        rows = "".join(f"<tr><td>{rng(p['start'], p['end'], a)}</td><td>{e(p.get('title'))}</td></tr>" for p in a.get("timeline", []))
         s.append(f"<section style='break-inside: avoid-page'>{_h2('📘', a.get('person', '') + ' – ' + a.get('title', ''))}"
                  + (f"<div class='summary'>{e(a.get('summary'))}</div>" if a.get("summary") else "")
                  + (f"<table style='margin-top:6px'><tbody>{rows}</tbody></table>" if rows else "")

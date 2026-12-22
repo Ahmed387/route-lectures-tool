@@ -14,6 +14,7 @@ from reportlab.platypus import Flowable, Image as RLImage, PageBreak, SimpleDocT
 
 from .brief import ROLE, label, mins
 from .quality import problems
+from .parts import at, blocks, videos_list
 from .util import fmt_ts, parse_ts
 
 _AR = re.compile(r"[\u0600-\u06FF]")
@@ -169,24 +170,25 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
             f"{dur} دقيقة | {a.get('track', '')}", color=(0.35, 0.35, 0.35))]
     if problems(a):
         s.append(P("تنبيه: " + "، و".join(problems(a)) + "، فممكن يكون أقل دقة.", color=(0.7, 0.3, 0)))
+    s += [B(x) for x in videos_list(a)]
     if a.get("summary"):
         s += [Spacer(1, 4), H2("الخلاصة"), P(a["summary"])]
     if a.get("key_takeaways"):
         s += [H2("أهم الحاجات")] + [B(x) for x in a["key_takeaways"]]
     s += [Spacer(1, 4), H2("الخط الزمني")]
     for p in a.get("timeline", []):
-        s.append(B(f"{mins(p['start'], p['end'])}: {p['title']}"))
+        s.append(B(f"{mins(p['start'], p['end'], a)}: {p['title']}"))
         s += [B(x, 1) for x in p.get("subpoints", [])]
     if a.get("tasks"):
         s += [Spacer(1, 4), H2("التاسكات")]
         s += [B(t["text"] + (f" (التسليم: {t['deadline']})" if t.get("deadline") else "") +
-                (f" — عند {t['time']}" if t.get("time") else "")) for t in a["tasks"]]
+                (f" — عند {at(a, t['time'])}" if t.get("time") else "")) for t in a["tasks"]]
     if a.get("screen_only"):
         s += [Spacer(1, 4), H2("اتعرض على الشاشة ومتشرحش بالكلام")]
-        s += [B(f"{x.get('time', '')}: {x['text']}") for x in a["screen_only"]]
+        s += [B(f"{at(a, x.get('time', 0))}: {x['text']}") for x in a["screen_only"]]
     if a.get("said_only"):
         s += [Spacer(1, 4), H2("اتشرح بالكلام بس")]
-        s += [B(f"{x.get('time', '')}: {x['text']}") for x in a["said_only"]]
+        s += [B(f"{at(a, x.get('time', 0))}: {x['text']}") for x in a["said_only"]]
     if a.get("terms"):
         s += [Spacer(1, 4), H2("مصطلحات")]
         s += [B(f"{t['term']}" + (f": {t['meaning']}" if t.get("meaning") else "")) for t in a["terms"]]
@@ -199,23 +201,21 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
     shots = sorted(shots, key=lambda x: x["t"])
     segs = a.get("transcript", [])
     total = max([x["end"] for x in segs] + [x["t"] for x in shots] + [a.get("duration_sec", 0)])
-    t, si = 0.0, 0
-    block = 120.0
-    while t <= total:
-        text = " ".join(x["text"] for x in segs if t <= x["start"] < t + block)
+    si = 0
+    for t, t_end in blocks(a, total, 120.0):
+        text = " ".join(x["text"] for x in segs if t <= x["start"] < t_end)
         here = []
-        while si < len(shots) and shots[si]["t"] < t + block:
+        while si < len(shots) and shots[si]["t"] < t_end:
             here.append(shots[si])
             si += 1
         if text or here:
-            s.append(Para(f"[{fmt_ts(t)}-{fmt_ts(min(total, t + block))}]", 9.5, True, (0.1, 0.35, 0.6)))
+            s.append(Para(f"[{mins(t, t_end, a) if a.get('parts') else fmt_ts(t) + '-' + fmt_ts(min(total, t_end))}]", 9.5, True, (0.1, 0.35, 0.6)))
             if text:
                 s.append(P(text))
             for sh in here:
                 im = _img(sh["path"], W)
                 if im:
-                    s += [Spacer(1, 3), im, Para(f"لقطة عند {fmt_ts(sh['t'])}", 8.5, color=(0.4, 0.4, 0.4))]
-        t += block
+                    s += [Spacer(1, 3), im, Para(f"لقطة {at(a, sh['t'])}", 8.5, color=(0.4, 0.4, 0.4))]
     doc.build(s, onFirstPage=_footer, onLaterPages=_footer)
     return path
 
@@ -240,11 +240,11 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
     s += [Spacer(1, 4), H2("اللي محاضرك مقالوش والباقيين قالوه")]
     for m in c.get("missing_from_mine", []) or [
             {"point": "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "مفيش حاجة مهمة ناقصة", "from_lesson": ""}]:
-        extra = f" — {lab(m['from_lesson'])}، {mins(m.get('start', '0'), m.get('end', '0'))}" if m.get("from_lesson") else ""
+        extra = f" — {lab(m['from_lesson'])}، {mins(m.get('start', '0'), m.get('end', '0'), lessons.get(m['from_lesson']))}" if m.get("from_lesson") else ""
         s.append(B(f"{m.get('point')}{extra}"))
     for key, title in (("only_in_mine", "محاضرك شرحه وهما لأ"),):
         if c.get(key):
-            s += [Spacer(1, 4), H2(title)] + [B(f"{m.get('point')} ({mins(m.get('start', '0'), m.get('end', '0'))})")
+            s += [Spacer(1, 4), H2(title)] + [B(f"{m.get('point')} ({mins(m.get('start', '0'), m.get('end', '0'), lessons.get(m.get('lesson')))})")
                                               for m in c[key]]
     if c.get("explained_differently"):
         s += [Spacer(1, 4), H2("اتشرح بطريقة مختلفة")]
@@ -267,7 +267,7 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
             s.append(B("ليه: " + v["why"]))
     if c.get("watch_list"):
         s += [Spacer(1, 4), H2("اتفرج على دول")]
-        s += [B(f"{lab(w.get('lesson'))}، {mins(w.get('start', '0'), w.get('end', '0'))}: {w.get('why')}")
+        s += [B(f"{lab(w.get('lesson'))}، {mins(w.get('start', '0'), w.get('end', '0'), lessons.get(w.get('lesson')))}: {w.get('why')}")
               for w in c["watch_list"]]
     # Each lesson's timeline side by side (one after another) for reference.
     for lid in c.get("baseline", []) + c.get("others", []):
@@ -276,7 +276,7 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
             continue
         s += [Spacer(1, 6), H2("الخط الزمني: " + label(a))]
         for p in a.get("timeline", []):
-            s.append(B(f"{mins(p['start'], p['end'])}: {p['title']}"))
+            s.append(B(f"{mins(p['start'], p['end'], a)}: {p['title']}"))
     doc.build(s, onFirstPage=_footer, onLaterPages=_footer)
     return path
 
@@ -290,7 +290,7 @@ def export_pdf(analyses: list[dict[str, Any]], glossary: list[dict[str, Any]], p
     for a in sorted(analyses, key=lambda x: (x.get("person", ""), x.get("date", ""))):
         s += [Spacer(1, 6), H2(label(a)), P(a.get("summary", ""))]
         for p in a.get("timeline", []):
-            s.append(B(f"{mins(p['start'], p['end'])}: {p['title']}"))
+            s.append(B(f"{mins(p['start'], p['end'], a)}: {p['title']}"))
         for t in a.get("tasks", []):
             s.append(B("تاسك: " + t["text"]))
     if glossary:

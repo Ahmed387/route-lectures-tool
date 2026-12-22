@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import time
@@ -15,6 +16,7 @@ from .config import Config
 from .docs import any_text
 from .drive import GOOGLE_DOC, GOOGLE_SLIDES, Drive
 from .llm import Chain
+from .parts import lesson_videos, same_videos, signature
 from .quality import is_complete, problems
 from .telegram import Telegram, esc
 from .transcribe import transcribe
@@ -25,32 +27,48 @@ DOC_EXT = {"application/pdf": ".pdf",
            "text/plain": ".txt"}
 
 
-def process_media(cfg: Config, chain: Chain, lesson: dict[str, Any], video: str, doc_paths: list[str],
+def process_media(cfg: Config, chain: Chain, lesson: dict[str, Any], videos: list[str], doc_paths: list[str],
                   workdir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Everything after the files are on local disk. Returns (analysis, screenshots)."""
-    total = media.duration(video)
-    chunks = media.audio_chunks(video, os.path.join(workdir, "audio"), cfg.chunk_seconds)
+    durations = [media.duration(v) for v in videos]
+    names = [v.get("name", "") for v in lesson_videos(lesson)] if len(videos) > 1 else [""]
+    parts: list[dict[str, Any]] = []
+    chunks: list[media.AudioChunk] = []
+    frames: list[media.Keyframe] = []
+    for i, (video, dur) in enumerate(zip(videos, durations)):
+        # Whole seconds, so a time written as mm:ss never falls back into the previous video.
+        start = math.ceil(parts[-1]["end"]) if parts else 0
+        parts.append({"name": names[i], "start": start, "end": start + dur})
+        for ch in media.audio_chunks(video, os.path.join(workdir, "audio", str(i)), cfg.chunk_seconds):
+            chunks.append(media.AudioChunk(len(chunks), start + ch.start, start + ch.end, ch.path))
+        if media.has_video(video):
+            limit = max(1, round(cfg.max_keyframes * dur / sum(durations)))
+            times = media.keyframe_times(video, min_gap=cfg.keyframe_min_gap, max_gap=cfg.keyframe_max_gap, limit=limit)
+            for f in media.grab_frames(video, times, os.path.join(workdir, "frames", str(i))):
+                f.t += start
+                frames.append(f)
+    total = parts[-1]["end"]
     tr = transcribe(cfg, chunks)
-    frames = []
-    if media.has_video(video):
-        times = media.keyframe_times(video, min_gap=cfg.keyframe_min_gap, max_gap=cfg.keyframe_max_gap,
-                                     limit=cfg.max_keyframes)
-        frames = vision.dedupe(vision.ocr_frames(media.grab_frames(video, times, os.path.join(workdir, "frames"))))
+    frames = vision.dedupe(vision.ocr_frames(frames))
     docs_text = "\n".join(t for t in (any_text(p) for p in doc_paths) if t)
-    a = analyze_lesson(chain, lesson, tr, frames, docs_text, total, cfg.chunk_seconds, cfg.images_per_chunk)
+    a = analyze_lesson(chain, lesson, tr, frames, docs_text, total, cfg.chunk_seconds, cfg.images_per_chunk,
+                       [(p["start"], p["end"]) for p in parts])
+    if len(parts) > 1:
+        a["parts"] = parts
     a["asr_engines"] = sorted(set(tr.engines))
     shots = [{"t": f.t, "path": f.path} for f in frames]
     return a, shots
 
 
-def _fetch_lesson_files(drive: Drive, lesson: dict[str, Any], workdir: str) -> tuple[str, list[str]]:
-    v = lesson["video"]
-    meta = drive.meta(v["id"])
-    if not meta.get("md5Checksum") and not meta.get("size"):
-        raise RuntimeError("video_not_ready")
-    ext = os.path.splitext(meta.get("name", ""))[1] or ".mp4"
-    video = drive.download(v["id"], os.path.join(workdir, "video" + ext),
-                           int(meta["size"]) if meta.get("size") else None)
+def _fetch_lesson_files(drive: Drive, lesson: dict[str, Any], workdir: str) -> tuple[list[str], list[str]]:
+    videos = []
+    for i, v in enumerate(lesson_videos(lesson)):
+        meta = drive.meta(v["id"])
+        if not meta.get("md5Checksum") and not meta.get("size"):
+            raise RuntimeError("video_not_ready")
+        ext = os.path.splitext(meta.get("name", ""))[1] or ".mp4"
+        videos.append(drive.download(v["id"], os.path.join(workdir, f"video{i}{ext}"),
+                                     int(meta["size"]) if meta.get("size") else None))
     docs = []
     for i, d in enumerate(lesson.get("docs", [])):
         mt = d.get("mimeType", "")
@@ -62,7 +80,7 @@ def _fetch_lesson_files(drive: Drive, lesson: dict[str, Any], workdir: str) -> t
                 docs.append(drive.download(d["id"], os.path.join(workdir, f"doc{i}{ext}")))
         except Exception as e:  # noqa: BLE001
             log(f"doc {i} skipped ({type(e).__name__})")
-    return video, docs
+    return videos, docs
 
 
 def _merge_glossary(old: list[dict[str, Any]] | None, analyses: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -106,7 +124,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             lid = lesson["lesson_id"]
             name = f"analysis_{lid}.json"
             stored = None if job.get("force") else drive.read_json(results, name)
-            if stored and is_complete(stored):
+            if stored and is_complete(stored) and same_videos(stored, lesson):
                 analyses[lid] = stored
                 log(f"lesson {n}: using stored analysis")
                 if lesson.get("send_brief"):
@@ -121,9 +139,11 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             wd = os.path.join(cfg.workdir, f"l{n}")
             shutil.rmtree(wd, ignore_errors=True)
             os.makedirs(wd)
-            video, docs = _fetch_lesson_files(drive, lesson, wd)
-            a, shots = process_media(cfg, chain, lesson, video, docs, wd)
-            os.remove(video)  # free runner disk; nothing is ever copied to his Drive
+            videos, docs = _fetch_lesson_files(drive, lesson, wd)
+            a, shots = process_media(cfg, chain, lesson, videos, docs, wd)
+            a["videos"] = signature(lesson)
+            for v in videos:
+                os.remove(v)  # free runner disk; nothing is ever copied to his Drive
             drive.upload_json(results, name, a)
             analyses[lid] = a
             summary["lessons"].append(_lesson_summary(a))
