@@ -207,8 +207,10 @@ def make_handler(st: FakeState):
                     start = raw.find(b"%PDF")
                     end = raw.rfind(b"%%EOF")
                     cap = re.search(rb'name="caption"\r\n\r\n(.*?)\r\n--', raw, re.S)
+                    fname = re.search(rb'name="document"; filename="(.*?)"', raw)
                     st.telegram.append({"method": m.group(2), "bytes": len(raw), "is_pdf": start >= 0,
                                         "pdf": raw[start:end + 5] if start >= 0 else b"",
+                                        "file_name": fname.group(1).decode() if fname else "",
                                         "caption": cap.group(1).decode() if cap else ""})
                 else:
                     form = {k: v[0] for k, v in parse_qs(raw.decode()).items()}

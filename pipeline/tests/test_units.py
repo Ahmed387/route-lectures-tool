@@ -124,3 +124,30 @@ def test_designed_pdf_keeps_formulas_and_short_note(tmp_path):
     assert os.path.getsize(out) > 5000
     note = brief.lesson_note(a)
     assert "PDF" in note and len(note) < 400
+
+
+def test_lesson_pdf_says_which_lecture_and_lecturer_on_every_page(tmp_path):
+    from pypdf import PdfReader
+    a = _lesson("m", [f"Part {i}" for i in range(9)], person="Omar Rashed")
+    a.update({"title": "Orientation", "duration_sec": 600, "status": "full", "date": "2026-12-20",
+              "transcript": [{"start": i * 120, "end": i * 120 + 5, "text": "النهارده هنشرح " * 60} for i in range(9)]})
+    pages = [p.extract_text() for p in PdfReader(pdf.lesson_pdf(a, [], str(tmp_path / "x.pdf"))).pages]
+    assert len(pages) >= 3
+    assert all("Omar Rashed" in t and "Orientation" in t for t in pages)
+
+
+def test_file_name_is_readable_and_safe():
+    a = {"person": "Eng Omar", "title": 'Lookups: "A/B" (C10 - Sat & Tues)'}
+    assert brief.file_name(a) == "Eng Omar - Lookups A B (C10 - Sat & Tues).pdf"
+    assert brief.file_name({"person": "م. نادر", "title": "الدوال"}) == "م. نادر - الدوال.pdf"
+    assert brief.file_name({}) == "lecture.pdf"
+    assert len(brief.file_name({"person": "x", "title": "ش" * 400}).encode()) <= 255
+
+
+def test_messages_name_the_lecture_and_lecturer():
+    a = _lesson("m", ["x"], person="Eng X")
+    b = {**_lesson("o", ["y"], person="Eng Y"), "role": "mentor"}
+    assert "المحاضرة: <b>Lookups</b>" in brief.lesson_note(a) and "المحاضر: <b>Eng X</b>" in brief.lesson_note(a)
+    assert "المنتور: <b>Eng Y</b>" in brief.lesson_note(b)
+    note = brief.compare_note({"baseline": ["m"], "others": ["o"]}, {"m": a, "o": b})
+    assert "Eng X – Lookups" in note and "Eng Y – Lookups" in note

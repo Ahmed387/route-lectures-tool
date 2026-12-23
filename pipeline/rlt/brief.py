@@ -1,6 +1,7 @@
 """Telegram text briefs (HTML)."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .parts import at, split, split_range, videos_list
@@ -37,6 +38,24 @@ def minute(a: dict[str, Any], t: Any) -> str:
 
 def label(a: dict[str, Any]) -> str:
     return f"{a.get('person', '')} – {a.get('title', '')}"
+
+
+def role_name(a: dict[str, Any]) -> str:
+    return "المنتور" if a.get("role") == "mentor" else "المحاضر"
+
+
+def safe_name(text: str) -> str:
+    """A PDF file name people can read; no characters that phones or Windows refuse."""
+    clean = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", text).split()).strip(" .-")
+    return (clean.encode()[:200].decode(errors="ignore").strip() or "lecture") + ".pdf"
+
+
+def file_name(a: dict[str, Any]) -> str:
+    return safe_name(f"{a.get('person') or ''} - {a.get('title') or ''}")
+
+
+def caption(a: dict[str, Any]) -> str:
+    return f"📘 المحاضرة: {a.get('title') or ''}\n👤 {role_name(a)}: {a.get('person') or ''}"
 
 
 def lesson_brief(a: dict[str, Any]) -> str:
@@ -132,8 +151,9 @@ def lesson_note(a: dict[str, Any]) -> str:
     """Short Telegram line that goes with the lecture PDF (the PDF holds the whole brief)."""
     dur = a.get("duration_sec", 0)
     h, m = divmod(int(dur // 60), 60)
-    L = [f"📘 <b>{esc(a.get('title'))}</b>",
-         f"👤 {esc(a.get('person'))} ({ROLE.get(a.get('role'), a.get('role', ''))}) | ⏱ {h}:{m:02d}"
+    L = [f"📘 المحاضرة: <b>{esc(a.get('title'))}</b>",
+         f"👤 {role_name(a)}: <b>{esc(a.get('person'))}</b>",
+         f"⏱ {h}:{m:02d}"
          + (f" | {esc(a.get('track'))}" if a.get("track") else "")]
     if problems(a):
         L.append(status_line(a))
@@ -146,7 +166,12 @@ def lesson_note(a: dict[str, Any]) -> str:
 def compare_note(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
     topic = c.get("topic") or "المحاضرات المختارة"
     miss = len(c.get("missing_from_mine") or [])
+    def labs(ids: Any) -> str:
+        return "، ".join(esc(label(lessons[x])) for x in ids or [] if x in lessons)
+
     L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
+         f"👤 محاضرك: {labs(c.get('baseline'))}",
+         f"🆚 قصاده: {labs(c.get('others'))}",
          ("❗ فيه " + str(miss) + " نقطة محاضرك مقالهاش") if miss
          else "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "👌 مفيش حاجة مهمة ناقصة عند محاضرك"]
     if c.get("incomplete"):

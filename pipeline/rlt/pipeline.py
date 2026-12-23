@@ -125,6 +125,8 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             name = f"analysis_{lid}.json"
             stored = None if job.get("force") else drive.read_json(results, name)
             if stored and is_complete(stored) and same_videos(stored, lesson):
+                # Folders can be renamed after the analysis: show the names the bot shows now.
+                stored.update({k: lesson[k] for k in ("title", "person", "role", "date") if lesson.get(k)})
                 analyses[lid] = stored
                 log(f"lesson {n}: using stored analysis")
                 if lesson.get("send_brief"):
@@ -132,7 +134,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                     wd0 = os.path.join(cfg.workdir, f"s{n}")
                     os.makedirs(wd0, exist_ok=True)
                     p = pdf.lesson_pdf(stored, [], os.path.join(wd0, f"{lid}.pdf"), cfg.pdf_max_shots)
-                    tg.send_file(p, f"بريف: {lesson.get('person')} – {lesson.get('title')}")
+                    tg.send_file(p, brief.caption(stored), brief.file_name(stored))
                 summary["lessons"].append(_lesson_summary(stored, cached=True))
                 continue
             tg.send(f"⏳ بحلل: <b>{esc(lesson.get('person'))} – {esc(lesson.get('title'))}</b> ({n}/{len(job['lessons'])})")
@@ -150,7 +152,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             if lesson.get("send_brief", True):
                 p = pdf.lesson_pdf(a, shots, os.path.join(wd, f"{lid}.pdf"), cfg.pdf_max_shots)
                 tg.send(brief.lesson_note(a))
-                tg.send_file(p, f"بريف: {lesson.get('person')} – {lesson.get('title')}")
+                tg.send_file(p, brief.caption(a), brief.file_name(a))
                 if cfg.store_pdf_in_drive:
                     with open(p, "rb") as fh:
                         drive.upload(results, f"lecture_{lid}.pdf", fh.read(), "application/pdf")
@@ -167,7 +169,8 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                 drive.upload_json(results, f"{cname}.json", c)
                 p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"{cname}.pdf"))
                 tg.send(brief.compare_note(c, analyses))
-                tg.send_file(p, "المقارنة كاملة")
+                topic = c.get("topic") or "، ".join(brief.label(x) for x in base + others)
+                tg.send_file(p, f"المقارنة كاملة: {topic}", brief.safe_name(f"مقارنة - {topic}"))
                 if cfg.store_pdf_in_drive:
                     with open(p, "rb") as fh:
                         drive.upload(results, f"{cname}.pdf", fh.read(), "application/pdf")

@@ -66,7 +66,7 @@ class Telegram:
                 r.raise_for_status()
             retry(call, what="telegram send")
 
-    def send_file(self, path: str, caption: str = "") -> None:
+    def send_file(self, path: str, caption: str = "", name: str = "") -> None:
         if not self.enabled():
             return
         size = os.path.getsize(path)
@@ -78,7 +78,7 @@ class Telegram:
             with open(path, "rb") as fh:
                 r = requests.post(self._url("sendDocument"),
                                   data={"chat_id": self.chat_id, "caption": caption[:1000]},
-                                  files={"document": (os.path.basename(path), fh, "application/pdf")},
+                                  files={"document": (name or os.path.basename(path), fh, "application/pdf")},
                                   timeout=300)
             r.raise_for_status()
         retry(call, what="telegram file")

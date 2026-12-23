@@ -10,7 +10,7 @@ import io
 import re
 from typing import Any
 
-from .brief import INCOMPLETE
+from .brief import INCOMPLETE, label, role_name
 from .quality import problems
 from .parts import blocks, split, split_range
 from .util import fmt_ts
@@ -26,9 +26,10 @@ CSS = """
 @page {
   size: A4; margin: 16mm 14mm 16mm 14mm;
   @bottom-center { content: counter(page); font: 8pt 'Noto Sans Arabic', 'DejaVu Sans'; color: #8a94a6; }
-  @top-left { content: string(doctitle); font: 7.5pt 'Noto Sans Arabic', 'DejaVu Sans'; color: #9aa3b2; }
+  @top-left { content: string(doctitle); font: 8pt 'Noto Sans Arabic', 'DejaVu Sans'; color: #64748b; }
+  @top-right { content: string(docwho); font: bold 8pt 'Noto Sans Arabic', 'DejaVu Sans'; color: #1e3a8a; }
 }
-@page :first { @top-left { content: none; } }
+@page :first { @top-left { content: none; } @top-right { content: none; } }
 html { direction: rtl; }
 body { font-family: 'Latin', 'Noto Sans Arabic', 'Noto Naskh Arabic', 'DejaVu Sans', sans-serif; font-size: 10.6pt;
        line-height: 1.75; color: #1f2937; margin: 0; }
@@ -44,6 +45,8 @@ code { font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt; background: #
 .cover { background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 60%, #0ea5e9 100%); color: #fff;
          border-radius: 14px; padding: 16px 20px 14px; margin-bottom: 14px; }
 .cover .kicker { font-size: 9pt; opacity: .85; letter-spacing: .3px; }
+.cover .who { string-set: docwho content(); font-size: 14pt; font-weight: bold; margin: 0 0 9px; }
+.cover .who .k { font-size: 10pt; font-weight: normal; opacity: .85; }
 .cover h1 { font-size: 21pt; line-height: 1.45; margin: 2px 0 8px; }
 .chips > span { display: inline-block; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35);
               border-radius: 20px; padding: 1px 10px; margin: 0 0 4px 6px; font-size: 9pt; }
@@ -249,10 +252,10 @@ def _render(body: str, title: str, path: str) -> str:
     return path
 
 
-def _cover(kicker: str, title: str, chips: list[str]) -> str:
+def _cover(kicker: str, title: str, chips: list[str], who: str = "") -> str:
     ch = "".join(f"<span>{c}</span>" for c in chips if c)
     return (f'<div class="cover"><div class="kicker">{e(kicker)}</div>'
-            f'<h1 class="doctitle">{e(title)}</h1><div class="chips">{ch}</div></div>')
+            f'<h1 class="doctitle">{e(title)}</h1>{who}<div class="chips">{ch}</div></div>')
 
 
 def _h2(icon: str, text: str) -> str:
@@ -288,11 +291,11 @@ def _topic_cards(a: dict[str, Any]) -> str:
 def lesson_html(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int = 60, appendix: bool = True) -> str:
     dur = int(a.get("duration_sec", 0) // 60)
     h, m = divmod(dur, 60)
-    chips = [f"👤 {e(a.get('person'))} ({ROLE.get(a.get('role'), e(a.get('role', '')))})",
-             f"⏱ {h}:{m:02d} ساعة" if h else f"⏱ {m} دقيقة",
+    chips = [f"⏱ {h}:{m:02d} ساعة" if h else f"⏱ {m} دقيقة",
              f"📚 {e(a.get('track'))}" if a.get("track") else "",
              f"📅 <span class='ltr'>{e(str(a.get('date', ''))[:10])}</span>" if a.get("date") else ""]
-    s = [_cover("بريف المحاضرة", a.get("title", ""), chips)]
+    who = (f"<div class='who'><span class='k'>{role_name(a)}: </span>{e(a['person'])}</div>" if a.get("person") else "")
+    s = [_cover("بريف محاضرة", a.get("title", ""), chips, who)]
     p = problems(a)
     if p:
         s.append(f"<div class='warn'>⚠️ {'، و'.join(p)}، فممكن يكون أقل دقة. تقدر تعيد التحليل من البوت.</div>")
@@ -369,7 +372,7 @@ def _appendix(a: dict[str, Any], shots: list[dict[str, Any]], max_shots: int) ->
 
 
 def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_shots: int = 60) -> str:
-    return _render(lesson_html(a, shots, max_shots), a.get("title", "lecture"), path)
+    return _render(lesson_html(a, shots, max_shots), label(a), path)
 
 
 # ---------------------------------------------------------------- comparison
