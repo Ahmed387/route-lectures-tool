@@ -12,7 +12,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Flowable, Image as RLImage, PageBreak, SimpleDocTemplate, Spacer
 
-from .brief import ROLE, label, mins
+from .brief import label, mins, role_name
 from .quality import problems
 from .parts import at, blocks, videos_list
 from .util import fmt_ts, parse_ts
@@ -165,8 +165,8 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
     W = A4[0] - 32 * mm
     s: list[Any] = []
     dur = int(a.get("duration_sec", 0) // 60)
-    s += [H(a.get("title", "")),
-          P(f"{a.get('person', '')} ({ROLE.get(a.get('role'), a.get('role', ''))}) | {a.get('date', '')[:10]} | "
+    s += [H(f"المحاضرة: {a.get('title', '')}"), H2(f"{role_name(a)}: {a.get('person', '')}"),
+          P(f"{a.get('date', '')[:10]} | "
             f"{dur} دقيقة | {a.get('track', '')}", color=(0.35, 0.35, 0.35))]
     if problems(a):
         s.append(P("تنبيه: " + "، و".join(problems(a)) + "، فممكن يكون أقل دقة.", color=(0.7, 0.3, 0)))

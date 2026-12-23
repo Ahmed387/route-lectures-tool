@@ -95,6 +95,9 @@ def test_full_job_with_fallbacks(world):
     assert all(m["chat_id"] == "777" for m in msgs)
     assert any("مقارنة" in m["text"] and "PDF" in m["text"] for m in msgs)
     assert len(docs) == 3 and all(d["is_pdf"] for d in docs)
+    assert [d["file_name"] for d in docs] == ["Eng Test Alpha - Lookups Session.pdf", "Eng Test Beta - Lookups Session.pdf",
+                                              "مقارنة - Lookup functions.pdf"]
+    assert "Eng Test Alpha" in docs[0]["caption"] and "Lookups Session" in docs[0]["caption"]
     assert st.done and st.done[-1]["result"]["providers"] == {"mistral": len(called) - called.count("gemini")
                                                               - called.count("groq") - called.count("groq-asr")}
 
@@ -109,6 +112,24 @@ def test_second_job_reuses_stored_analysis(world):
     new = st.llm_calls[before:]
     assert len(new) == 1 and new[0][0] == "gemini"   # only the comparison call
     assert all(l["cached"] for l in st.done[-1]["result"]["lessons"])
+
+
+@needs_tools
+def test_stored_analysis_uses_current_names(world):
+    """The folder or engineer was renamed after the analysis was stored: the brief shows the new names."""
+    st, base, results, lessons = world
+    st.llm_modes = {}
+    st.jobs["J6"] = dict(st.jobs["J1"], job_id="J6", compare=None, lessons=[
+        dict(lessons[0], title="Lookups Session (Sat & Tues)", person="Eng Renamed", send_brief=True)])
+    n, calls = len(st.telegram), len(st.llm_calls)
+    p = run(base, st, "J6")
+    assert p.returncode == 0, p.stderr[-3000:]
+    assert len(st.llm_calls) == calls  # still the stored analysis
+    sent = st.telegram[n:]
+    note = next(m["text"] for m in sent if m["method"] == "sendMessage")
+    assert "Eng Renamed" in note and "Sat &amp; Tues" in note
+    assert next(m for m in sent if m["method"] == "sendDocument")["file_name"] == \
+        "Eng Renamed - Lookups Session (Sat & Tues).pdf"
 
 
 @needs_tools
