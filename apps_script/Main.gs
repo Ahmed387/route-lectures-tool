@@ -91,6 +91,7 @@ function setupAll() {
 }
 
 function timerScan() {
+  keepWatchOn_();
   withState_(function (st) {
     if (!st.materials_id) return;
     const r = scanCatalog_(st);

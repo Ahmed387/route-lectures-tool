@@ -16,6 +16,7 @@ const CFG = {
   SHEET_NAME: 'Route Lectures Map',
   STATE_FILE: 'state.json',
   WORKFLOW: 'analyze.yml',
+  WATCH_WORKFLOW: 'watch.yml',
   BRANCH: 'main',
   STABLE_MINUTES: 20,        // video size must stay the same this long before it counts as uploaded
   MAX_DEPTH: 4,              // how many folder levels under an engineer are searched for lessons
@@ -303,6 +304,18 @@ function dispatchWorkflow_(jobId) {
   const r = github_('/repos/' + prop_('GITHUB_REPO') + '/actions/workflows/' + CFG.WORKFLOW + '/dispatches', 'post',
     { ref: CFG.BRANCH, inputs: { job_id: jobId } });
   if (r.code !== 204) throw new Error('github ' + r.code);
+}
+
+/** GitHub stops scheduled workflows of a public repo after 60 days without commits: turn the watch back on.
+ *  Only that case; a watch he stopped himself stays stopped. */
+function keepWatchOn_() {
+  try {
+    const path = '/repos/' + prop_('GITHUB_REPO') + '/actions/workflows/' + CFG.WATCH_WORKFLOW;
+    const r = github_(path);
+    if (r.code !== 200 || JSON.parse(r.text).state !== 'disabled_inactivity') return;
+    const on = github_(path + '/enable', 'put');
+    console.log('watch was stopped for inactivity; enable: HTTP ' + on.code);
+  } catch (e) { console.error('watch check failed: ' + e); }
 }
 
 function lastWorkflowRun_() {
@@ -1372,6 +1385,7 @@ function setupAll() {
 }
 
 function timerScan() {
+  keepWatchOn_();
   withState_(function (st) {
     if (!st.materials_id) return;
     const r = scanCatalog_(st);

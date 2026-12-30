@@ -174,6 +174,18 @@ function dispatchWorkflow_(jobId) {
   if (r.code !== 204) throw new Error('github ' + r.code);
 }
 
+/** GitHub stops scheduled workflows of a public repo after 60 days without commits: turn the watch back on.
+ *  Only that case; a watch he stopped himself stays stopped. */
+function keepWatchOn_() {
+  try {
+    const path = '/repos/' + prop_('GITHUB_REPO') + '/actions/workflows/' + CFG.WATCH_WORKFLOW;
+    const r = github_(path);
+    if (r.code !== 200 || JSON.parse(r.text).state !== 'disabled_inactivity') return;
+    const on = github_(path + '/enable', 'put');
+    console.log('watch was stopped for inactivity; enable: HTTP ' + on.code);
+  } catch (e) { console.error('watch check failed: ' + e); }
+}
+
 function lastWorkflowRun_() {
   const r = github_('/repos/' + prop_('GITHUB_REPO') + '/actions/workflows/' + CFG.WORKFLOW + '/runs?per_page=1');
   if (r.code !== 200) return null;
