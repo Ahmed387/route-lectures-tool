@@ -165,6 +165,12 @@ def run_newest(cfg: Config, quiet: bool = False) -> int:
     if not ready:
         log("newest: no ready lecture")
         return 0
+    if quiet:  # only for his PC, so only from what goes there
+        want, _ = _patterns()
+        ready = [l for l in ready if _for_pc(want, _eng_name(st, l), l.get("title", ""))]
+        if not ready:
+            log("newest: no ready lecture for the PC")
+            return 0
     newest = max(ready, key=lambda l: str(l.get("date") or ""))
     others = matches(st, newest)
     log(f"newest: 1 lecture, {len(others)} matching lectures of other engineers")
@@ -177,8 +183,9 @@ def run_newest(cfg: Config, quiet: bool = False) -> int:
     out: dict[str, Any] = {}
     run_job(cfg, "newest-" + time.strftime("%Y%m%d%H%M"), bridge, job=_job(st, results, newest, others, "newest"),
             quiet=quiet, out=out)
-    # He wants the lecture, its brief and the difference on his PC too.
-    _, deep = _patterns()
+    want, deep = _patterns()
+    if not _for_pc(want, _eng_name(st, newest), newest.get("title", "")):
+        return 0  # another lecturer's: analyzed and compared, but never put on his PC
     man = drive.read_json(results, "pc_manifest.json") or {}
     items: dict[str, Any] = man.get("items") or {}
     it = _item(items, st, newest, deep)
@@ -282,6 +289,9 @@ def _save(drive: Drive, results: str, st: dict[str, Any], man: dict[str, Any], i
         mine = items.get(k)
         if mine is None or int(other.get("extras_version") or 0) > int(mine.get("extras_version") or 0):
             items[k] = other
+    want, _ = _patterns()
+    for k in [k for k, it in items.items() if not _for_pc(want, it.get("engineer", ""), it.get("title", ""))]:
+        del items[k]  # listed by an older version
     man.update({"items": items, "chat_id": st.get("owner_chat_id"),
                 "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
     drive.upload_json(results, "pc_manifest.json", man)
@@ -299,6 +309,10 @@ def _patterns() -> tuple[re.Pattern, re.Pattern]:
             re.compile(os.environ.get("RLT_PC_ANALYZE") or DEFAULT_ANALYZE, re.I))
 
 
+def _for_pc(want: re.Pattern, engineer: str, title: str) -> bool:
+    return bool(want.search(engineer) or want.search(title))
+
+
 def run_watch(cfg: Config) -> int:
     bridge, drive, results, st = _open(cfg)
     want, deep = _patterns()
@@ -311,7 +325,7 @@ def run_watch(cfg: Config) -> int:
     targets = []
     for l in _lessons(st):
         eng = _eng_name(st, l)
-        if not (want.search(eng) or want.search(l.get("title", "")) or l["id"] in items):
+        if not _for_pc(want, eng, l.get("title", "")):
             continue
         it = _item(items, st, l, deep)
         if l.get("ready") and deep.search(eng):
