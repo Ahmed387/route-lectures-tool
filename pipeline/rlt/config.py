@@ -46,9 +46,10 @@ class Config:
     cf_account: str = field(default_factory=lambda: _env("CLOUDFLARE_ACCOUNT_ID"))
     cf_token: str = field(default_factory=lambda: _env("CLOUDFLARE_API_TOKEN"))
 
+    # Strongest first (Artificial Analysis index, Dec 2026; Gemini also sees the screenshots).
     # Provider order, comma separated. "extractive" is the no-AI last resort.
     llm_order: str = field(default_factory=lambda: _env(
-        "RLT_LLM_ORDER", "gemini,gemini2,groq,mistral,openrouter,cloudflare,ollama,extractive"))
+        "RLT_LLM_ORDER", "gemini,gemini2,openrouter,cloudflare,groq,mistral,ollama,extractive"))
     # Transcription order: groq (Whisper large v3 turbo API), local (faster-whisper), sphinx (offline, English only)
     asr_order: str = field(default_factory=lambda: _env("RLT_ASR_ORDER", "groq,local"))
 
@@ -58,8 +59,8 @@ class Config:
     groq_asr_model: str = field(default_factory=lambda: _env("RLT_GROQ_ASR_MODEL", "whisper-large-v3-turbo"))
     mistral_model: str = field(default_factory=lambda: _env("RLT_MISTRAL_MODEL", "mistral-small-latest"))
     openrouter_model: str = field(default_factory=lambda: _env(
-        "RLT_OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free"))
-    cf_model: str = field(default_factory=lambda: _env("RLT_CF_MODEL", "@cf/meta/llama-3.1-8b-instruct"))
+        "RLT_OPENROUTER_MODEL", "z-ai/glm-5.3:free,google/gemma-4-26b-a4b-it:free,openrouter/free"))
+    cf_model: str = field(default_factory=lambda: _env("RLT_CF_MODEL", "@cf/google/gemma-4-26b-a4b-it"))
     ollama_model: str = field(default_factory=lambda: _env("RLT_OLLAMA_MODEL", "qwen2.5:3b"))
     ollama_url: str = field(default_factory=lambda: _env("RLT_OLLAMA_URL", "http://127.0.0.1:11434"))
     allow_ollama_install: bool = field(default_factory=lambda: _bool("RLT_ALLOW_OLLAMA_INSTALL", False))
@@ -85,6 +86,8 @@ class Config:
     llm_pause: float = field(default_factory=lambda: float(_env("RLT_LLM_PAUSE", "4")))
     asr_wait_max: float = field(default_factory=lambda: float(_env("RLT_ASR_WAIT_MAX", "1500")))
     asr_wait_total: float = field(default_factory=lambda: float(_env("RLT_ASR_WAIT_TOTAL", "5400")))
+    # Most time one run may spend waiting for busy good models before using the weak local one
+    llm_wait_total: float = field(default_factory=lambda: float(_env("RLT_LLM_WAIT_TOTAL", "1800")))
     quota_wait: float = field(default_factory=lambda: float(_env("RLT_QUOTA_WAIT", "20")))
 
 

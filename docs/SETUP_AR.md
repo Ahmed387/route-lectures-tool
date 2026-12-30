@@ -26,9 +26,11 @@
 | **Groq** (أساسي) | تفريغ الكلام (Whisper) + تحليل احتياطي | console.groq.com ← API Keys |
 | **Gemini** (أساسي) | التحليل الرئيسي (بيشوف لقطات الشاشة كمان) | aistudio.google.com ← Get API key |
 | Gemini تاني (اختياري) | لو الأول خلص حده اليومي | نفس الموقع من حساب جوجل تاني |
-| Mistral (اختياري) | احتياطي | console.mistral.ai ← API Keys (ممكن يطلب رقم موبايل) |
-| OpenRouter (اختياري) | احتياطي | openrouter.ai ← Keys |
-| Cloudflare (اختياري) | احتياطي | dash.cloudflare.com: Account ID + API Token بصلاحية Workers AI |
+| **OpenRouter** (احتياطي مجاني، يفضل تضيفه) | تحليل لو Gemini وGroq مشغولين، حوالي 50 طلب في اليوم | openrouter.ai ← Keys |
+| Cloudflare (احتياطي مجاني) | تحليل لو اللي فوق وقفوا | dash.cloudflare.com: Account ID + API Token بصلاحية Workers AI |
+| Mistral (اختياري، بفلوس) | الـ API بتاعه مابقاش مجاني من نوفمبر 2026 | console.mistral.ai ← API Keys |
+
+عشان تتأكد إن المفاتيح شغالة: من GitHub افتح **Actions ← check-ai ← Run workflow**.
 
 لو كلهم وقفوا، الأداة بتشغّل موديل صغير على جهاز GitHub نفسه، ولو ده كمان فشل بتطلعلك تحليل مبسط وتبعتلك تنبيه على تليجرام.
 

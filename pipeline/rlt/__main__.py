@@ -3,6 +3,7 @@
   python -m rlt job JOB_ID                      run a job from the bot (used by GitHub Actions)
   python -m rlt newest                          analyze + compare the newest lecture, send it on Telegram
   python -m rlt watch                           prepare his lecturer's lectures (+ brief and difference PDFs) for his PC
+  python -m rlt check                           ask each AI provider one small question: does its key work?
   python -m rlt local VIDEO --title T --person P [--role lecturer] [--docs a.pdf] --out DIR
   python -m rlt local-compare DIR/analysis_a.json --others DIR/analysis_b.json --out DIR [--topic T]
 """
@@ -15,7 +16,7 @@ import sys
 
 from . import brief, config, pdf
 from .compare import compare
-from .llm import Chain
+from .llm import Chain, build, check_providers
 from .pipeline import process_media, run_job
 
 
@@ -27,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("newest")
     sub.add_parser("newest-pc")
     sub.add_parser("watch")
+    sub.add_parser("check")
     loc = sub.add_parser("local")
     loc.add_argument("video")
     loc.add_argument("--title", required=True)
@@ -46,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "job":
         run_job(cfg, args.job_id)
         return 0
+    if args.cmd == "check":
+        return check_providers(build(cfg))
     if args.cmd in ("newest", "newest-pc", "watch"):
         from .watch import run_newest, run_watch
         return run_watch(cfg) if args.cmd == "watch" else run_newest(cfg, quiet=args.cmd == "newest-pc")

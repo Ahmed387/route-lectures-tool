@@ -16,13 +16,15 @@ from typing import Any
 import requests
 
 from .config import Config
+from .quality import WEAK_MODELS
 from .util import extract_json, log
 
 
 class ProviderError(RuntimeError):
-    def __init__(self, msg: str, fatal: bool = False):
+    def __init__(self, msg: str, fatal: bool = False, temporary: bool = False):
         super().__init__(msg)
         self.fatal = fatal  # true = don't try this provider again this run
+        self.temporary = temporary  # true = busy or over its per-minute limit; worth asking again later
 
 
 class AllFailed(RuntimeError):
@@ -32,8 +34,12 @@ class AllFailed(RuntimeError):
 def _check(r: requests.Response, name: str) -> None:
     if r.status_code in (401, 403):
         raise ProviderError(f"{name} auth {r.status_code}", fatal=True)
+    if r.status_code == 402:
+        raise ProviderError(f"{name} needs payment 402", fatal=True)
     if r.status_code == 429:
-        raise ProviderError(f"{name} quota 429")
+        raise ProviderError(f"{name} quota 429", temporary=True)
+    if r.status_code >= 500:
+        raise ProviderError(f"{name} http {r.status_code}", temporary=True)
     if r.status_code >= 400:
         raise ProviderError(f"{name} http {r.status_code}")
 
@@ -56,7 +62,7 @@ def pick_chat(names: list[str]) -> str | None:
     bad = re.compile(r"whisper|guard|tts|embed|vision|audio|playai|distil|instant|-8b|compound|prompt|safe")
     ok = [n for n in names if not bad.search(n.lower())]
     prefs = ["gpt-oss-120b", "llama-4-maverick", "llama-3.3-70b", "qwen3", "kimi", "deepseek", "llama-4-scout",
-             "mistral-medium", "mistral-small", "70b"]
+             "mistral-medium", "mistral-small", "70b", "glm", "gemma-4", "nemotron"]
     for p in prefs:
         hit = sorted([n for n in ok if p in n.lower()], key=_version_key, reverse=True)
         if hit:
@@ -130,9 +136,13 @@ class Gemini(Provider):
 
 
 class OpenAICompat(Provider):
+    """model may be a comma separated list (OpenRouter tries them in order).
+    free_only: when the model is gone, replace it only with one that costs nothing."""
+
     def __init__(self, name: str, base: str, key: str, model: str, json_mode: bool = True,
-                 extra: dict[str, str] | None = None):
+                 extra: dict[str, str] | None = None, free_only: bool = False):
         self.name, self.base, self.key, self.model = name, base.rstrip("/"), key, model
+        self.free_only = free_only
         self.json_mode, self.extra = json_mode, extra or {}
         self._looked = False
 
@@ -145,6 +155,8 @@ class OpenAICompat(Provider):
             names = [m["id"] for m in r.json().get("data", [])]
         except Exception:  # noqa: BLE001
             return False
+        if self.free_only:
+            names = [n for n in names if n.endswith(":free")]
         new = pick_chat(names)
         if new and new != self.model:
             log(f"llm {self.name}: model {self.model} not found, using {new}")
@@ -156,14 +168,18 @@ class OpenAICompat(Provider):
         return bool(self.key)
 
     def ask(self, system, prompt, images=None):
-        body: dict[str, Any] = {"model": self.model, "temperature": 0.2,
+        models = [m.strip() for m in self.model.split(",")]
+        body: dict[str, Any] = {**({"models": models} if len(models) > 1 else {"model": models[0]}),
+                                "temperature": 0.2,
                                 "messages": [{"role": "system", "content": system},
                                              {"role": "user", "content": prompt}]}
         if self.json_mode:
             body["response_format"] = {"type": "json_object"}
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", **self.extra}
         r = requests.post(f"{self.base}/chat/completions", headers=headers, json=body, timeout=300)
-        if r.status_code in (400, 404) and "model" in r.text.lower() and self._rediscover(headers):
+        gone = r.status_code in (400, 404) and (self.free_only or "model" in r.text.lower())
+        if gone and self._rediscover(headers):
+            body.pop("models", None)
             body["model"] = self.model
             r = requests.post(f"{self.base}/chat/completions", headers=headers, json=body, timeout=300)
         _check(r, self.name)
@@ -186,11 +202,13 @@ class Cloudflare(Provider):
         r = requests.post(f"{self.base}/accounts/{self.account}/ai/run/{self.model}",
                           headers={"Authorization": f"Bearer {self.token}"},
                           json={"messages": [{"role": "system", "content": system},
-                                             {"role": "user", "content": prompt}], "max_tokens": 4096},
+                                             {"role": "user", "content": prompt}], "max_tokens": 8192},
                           timeout=300)
         _check(r, self.name)
         res = r.json().get("result", {})
         out = res.get("response")
+        if not out and res.get("choices"):  # newer models answer in the OpenAI shape
+            out = (res["choices"][0].get("message") or {}).get("content")
         if isinstance(out, (dict, list)):
             import json
             return json.dumps(out, ensure_ascii=False)
@@ -254,7 +272,7 @@ def build(cfg: Config) -> list[Provider]:
         "mistral": OpenAICompat("mistral", cfg.mistral_base, cfg.mistral_key, cfg.mistral_model),
         "openrouter": OpenAICompat("openrouter", cfg.openrouter_base, cfg.openrouter_key, cfg.openrouter_model,
                                    json_mode=False,
-                                   extra={"X-Title": "route-lectures-tool"}),
+                                   extra={"X-Title": "route-lectures-tool"}, free_only=True),
         "cloudflare": Cloudflare(cfg.cf_base, cfg.cf_account, cfg.cf_token, cfg.cf_model),
         "ollama": Ollama(cfg.ollama_url, cfg.ollama_model, cfg.allow_ollama_install),
     }
@@ -263,6 +281,27 @@ def build(cfg: Config) -> list[Provider]:
         if name in table:
             out.append(table[name])
     return out
+
+
+def check_providers(providers: list[Provider]) -> int:
+    """Ask every configured online provider one tiny question. 0 = all of them answered."""
+    bad = 0
+    for p in providers:
+        if p.name in WEAK_MODELS:
+            continue
+        if not p.available():
+            print(f"{p.name}: no key")
+            continue
+        try:
+            data = extract_json(p.ask("Reply with JSON only.",
+                                      'اشرح في جملة واحدة يعني إيه جدول في Excel. الرد: {"answer": "..."}'))
+            if not data:
+                raise ValueError("empty")
+            print(f"{p.name}: ok ({getattr(p, 'model', '')})")
+        except (ProviderError, ValueError, KeyError, TypeError, requests.RequestException) as e:
+            bad += 1
+            print(f"{p.name}: FAILED ({e if isinstance(e, ProviderError) else type(e).__name__})")
+    return 1 if bad else 0
 
 
 class Chain:
@@ -274,13 +313,38 @@ class Chain:
         self.used: dict[str, int] = defaultdict(int)
         self.errors: list[str] = []
         self._last_call: dict[str, float] = {}
+        self._waited = 0.0
 
     def live(self) -> list[Provider]:
         return [p for p in self.providers if p.name not in self.dead and p.available()]
 
     def ask_json(self, system: str, prompt: str, images: list[str] | None = None,
                  validate=None) -> tuple[Any, str]:
-        for p in self.providers:
+        """Good providers first. If all of them are only busy, wait and ask again (bounded for the
+        whole run) before settling for the weak local model."""
+        good = [p for p in self.providers if p.name not in WEAK_MODELS]
+        weak = [p for p in self.providers if p.name in WEAK_MODELS]
+        pause = 60.0
+        while True:
+            got, busy = self._try(good, system, prompt, images, validate)
+            if got:
+                return got
+            pause = min(pause, self.cfg.llm_wait_total - self._waited)
+            if not busy or pause <= 0:
+                break
+            log(f"llm: all good models are busy, waiting {pause:.0f}s")
+            time.sleep(pause)
+            self._waited += pause
+            pause = min(pause * 2, 300.0)
+        got, _ = self._try(weak, system, prompt, images, validate)
+        if got:
+            return got
+        raise AllFailed("; ".join(self.errors[-8:]))
+
+    def _try(self, providers, system, prompt, images, validate) -> tuple[tuple[Any, str] | None, bool]:
+        """One pass over these providers: (answer or None, whether any of them was just busy)."""
+        busy = False
+        for p in providers:
             if p.name in self.dead:
                 continue
             if not p.available():
@@ -297,17 +361,19 @@ class Chain:
                     if validate is not None:
                         validate(data)
                     self.used[p.name] += 1
-                    return data, p.name
+                    return (data, p.name), busy
                 except ProviderError as e:
                     self.errors.append(str(e))
                     log(f"llm {p.name}: {e}")
-                    self.fails[p.name] += 1
+                    if not e.temporary:
+                        self.fails[p.name] += 1
                     if e.fatal:
                         self.dead.add(p.name)
                         break
                     if "429" in str(e) and attempt == 0:
                         time.sleep(self.cfg.quota_wait)
                         continue
+                    busy = busy or e.temporary
                     break
                 except (ValueError, KeyError, TypeError) as e:
                     self.errors.append(f"{p.name} bad json")
@@ -321,4 +387,4 @@ class Chain:
                     break
             if self.fails[p.name] >= 4:
                 self.dead.add(p.name)
-        raise AllFailed("; ".join(self.errors[-8:]))
+        return None, busy
