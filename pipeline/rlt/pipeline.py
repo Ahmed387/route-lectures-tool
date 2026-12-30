@@ -118,7 +118,7 @@ class _Silent:
 def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[str, Any] | None = None,
             quiet: bool = False, out: dict[str, Any] | None = None) -> dict[str, Any]:
     """job: given directly (watch/newest) instead of asked from the bot; then the bot isn't told about it.
-    quiet: send nothing on Telegram. out: collects the PDFs made ({"briefs": {id: path}, "compares": [(path, c)]})."""
+    quiet: send nothing on Telegram. out: collects the PDFs made ({"briefs": {id: path}, "compares": [(path, c)], "analyses": {id: a}})."""
     bridge = bridge or Bridge(cfg)
     from_bot = job is None
     if job is None:
@@ -128,6 +128,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[st
     out = out if out is not None else {}
     out.setdefault("briefs", {})
     out.setdefault("compares", [])
+    analyses: dict[str, dict[str, Any]] = out.setdefault("analyses", {})
     tg = _Silent() if quiet else Telegram(cfg, job["chat_id"])
     drive = Drive(cfg.drive_api, bridge.token)
     results = job["results_folder_id"]
@@ -151,7 +152,6 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[st
             bridge.done(job_id, summary)
             return summary
 
-        analyses: dict[str, dict[str, Any]] = {}
         for n, lesson in enumerate(job.get("lessons", []), 1):
             lid = lesson["lesson_id"]
             name = f"analysis_{lid}.json"

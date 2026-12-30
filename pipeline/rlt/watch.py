@@ -24,11 +24,14 @@ from .bridge import Bridge
 from .config import Config
 from .drive import Drive
 from .pipeline import run_job
+from .quality import WEAK_MODELS, is_complete
 from .telegram import Telegram
 from .util import log
 
 RESULTS_NAME = "Route_Lectures_Results"
 MATCH_MIN = 0.25
+RETRY_HOURS = 12  # a weak brief (the good models were busy) is made again, at most this often
+RETRY_MAX = 5
 DEFAULT_DOWNLOAD = r"ibrahim|ابراهيم|إبراهيم|mentors?|منتور|المنتور|english|انجليزي|إنجليزي|الانجليزي|الإنجليزي"
 DEFAULT_ANALYZE = r"ibrahim|ابراهيم|إبراهيم"
 
@@ -175,8 +178,12 @@ def diff_note(c: dict[str, Any], lessons: dict[str, dict[str, Any]], n_others: i
         for m in miss[:5]:
             who = lessons.get(m.get("from_lesson") or "", {}).get("person", "")
             L.append(f"• {html.escape(str(m.get('point', '')))}" + (f" ({html.escape(who)})" if who else ""))
+    elif c.get("incomplete"):
+        L.append("ملقتش نقطة ناقصة في اللي اتحلل.")
     else:
         L.append("👌 مفيش نقطة مهمة قالوها ومتقالتش هنا.")
+    if c.get("incomplete"):
+        L.append("⚠️ " + brief.INCOMPLETE)
     only = c.get("only_in_mine") or []
     if only:
         L.append(f"⭐ {len(only)} نقطة اتقالت في المحاضرة دي بس.")
@@ -230,7 +237,23 @@ def _store_extras(drive: Drive, results: str, st: dict[str, Any], it: dict[str, 
                "extras_version": int(it.get("extras_version") or 0) + 1, "analyze": True,
                # newest: the PDFs already went to Telegram, so the PC only says what it downloaded
                "telegram_sent_version": (int(it.get("extras_version") or 0) + 1) if sent else it.get("telegram_sent_version"),
-               "extras_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+               "extras_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "weak": _is_weak(out), "retries": 0})
+
+
+def _is_weak(out: dict[str, Any]) -> bool:
+    return (not all(is_complete(a) for a in out["analyses"].values())
+            or any(c.get("source") in WEAK_MODELS | {"extractive"} for _, c in out["compares"]))
+
+
+def _retry_due(drive: Drive, results: str, it: dict[str, Any]) -> bool:
+    """Were this lecture's PDFs made from a weak analysis, and is it time to try again?"""
+    if "weak" not in it:  # made before this was recorded: look at the stored analyses
+        stored = [drive.read_json(results, f"analysis_{x}.json") for x in [it["id"], *(it.get("diff_with") or [])]]
+        it["weak"] = not all(a and is_complete(a) for a in stored)
+    if not it["weak"] or int(it.get("retries") or 0) >= RETRY_MAX:
+        return False
+    limit = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - RETRY_HOURS * 3600))
+    return str(it.get("extras_at") or "") <= limit
 
 
 def _save(drive: Drive, results: str, st: dict[str, Any], man: dict[str, Any], items: dict[str, Any]) -> None:
@@ -280,19 +303,29 @@ def run_watch(cfg: Config) -> int:
         it["gone"] = k not in live
     _save(drive, results, st, man, items)  # the PC can start downloading the lectures while the PDFs are made
 
-    done = 0
+    new, again = [], []
     for l in sorted(targets, key=lambda x: str(x.get("date") or ""), reverse=True):
         it = items[l["id"]]
         others = matches(st, l, skip=want)  # compare with the other lecturers, not with the mentors' section
-        if it.get("extras") and it.get("diff_with") == sorted(o["id"] for o in others):
-            continue
+        if not it.get("extras") or it.get("diff_with") != sorted(o["id"] for o in others):
+            new.append((l, others, False))
+        elif _retry_due(drive, results, it):
+            again.append((l, others, True))
+
+    done = 0
+    for l, others, retry in new + again:  # lectures without PDFs come before better versions of old ones
+        it = items[l["id"]]
         if done >= max_new or time.time() - started > budget:
             log("watch: more lectures left for the next run")
             break
         log(f"watch: lecture {done + 1}: {len(others)} matching lectures")
         out: dict[str, Any] = {}
         run_job(cfg, "watch", bridge, job=_job(st, results, l, others, "watch"), quiet=True, out=out)
-        _store_extras(drive, results, st, it, l, out, others, sent=False)
+        if retry and _is_weak(out):  # no better than what he has: don't send it to him again
+            it.update({"retries": int(it.get("retries") or 0) + 1,
+                       "extras_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        else:
+            _store_extras(drive, results, st, it, l, out, others, sent=False)
         done += 1
         _save(drive, results, st, man, items)  # the PC can start on it right away
 
