@@ -1,6 +1,7 @@
 """watch / newest: jobs built from the bot's saved catalog, run like GitHub Actions runs them."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -84,5 +85,61 @@ def test_watch_then_newest(tmp_path):
         assert it["extras"] and it["telegram_sent_version"] == it["extras_version"], "newest lands on the PC too"
         assert it["path"] == ["Mentors", "Lookups Practice"]
         assert man["items"][ib["id"]]["path"] == ["Lookups Session"]
+        _pc_sync(st, base, tmp_path, man, ib)
     finally:
         srv.shutdown()
+
+
+PWSH = shutil.which("pwsh") or ("/tmp/pwsh/pwsh" if os.path.exists("/tmp/pwsh/pwsh") else None)
+SYNC = os.path.join(PKG, "..", "pc", "RouteLecturesSync.ps1")
+
+
+def _pc_sync(st, base, tmp_path, man, ib):
+    """The PC script, run with PowerShell against the same fakes (Wi-Fi and secrets faked in its config)."""
+    if not PWSH:
+        return
+    home, root = tmp_path / "pc", tmp_path / "Course"
+    home.mkdir()
+    (root / "lookups").mkdir(parents=True)           # his own subject folder, other letter case
+    cfg = {"webapp_url": f"{base}/exec", "root": str(root), "drive_api": f"{base}/drive/v3/files",
+           "telegram_api": base, "test_wifi": {"on": False},
+           "test_secrets": {"pipeline": st.secret, "telegram": st.bot}}
+
+    def run():
+        (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        env = dict(os.environ, RLT_PC_HOME=str(home), NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
+        p = subprocess.run([PWSH, "-NoProfile", "-File", SYNC], env=env, capture_output=True, text=True, timeout=300)
+        log = (home / "sync.log").read_text(encoding="utf-8") if (home / "sync.log").exists() else ""
+        assert p.returncode == 0 and "stopped" not in log, p.stdout + p.stderr + log
+
+    n = len(st.telegram)
+    run()
+    assert len(st.telegram) == n and not any(root.rglob("*.mp4")), "no Wi-Fi: nothing happens"
+
+    # He already has the Mentors video somewhere: it isn't downloaded again, the rest goes beside it.
+    mentors = next(it for it in man["items"].values() if it["engineer"] == "Mentors")
+    vid = st.files[mentors["files"][0]["id"]]
+    mine = root / "my stuff"
+    mine.mkdir()
+    (mine / "Lookups.mp4").write_bytes(vid["data"])
+
+    cfg["test_wifi"]["on"] = True
+    run()
+    lessons = root / "lookups" / "Lookups Session"
+    assert (lessons / "Lookups.mp4").read_bytes()[:8] == st.files[ib["files"][0]["id"]]["data"][:8]
+    assert (lessons / "Lookups.pdf").exists()
+    pdfs = sorted(x.name for x in lessons.glob("*.pdf"))
+    assert any(x.startswith("بريف") for x in pdfs) and any(x.startswith("الفرق") for x in pdfs), pdfs
+    assert len(list(root.rglob("Lookups.mp4"))) == 2, "the video he already had wasn't downloaded again"
+    assert any(x.name.startswith("بريف") for x in mine.glob("*.pdf")), "brief lands beside the copy he has"
+    sent = st.telegram[n:]
+    texts = [m.get("text", "") for m in sent if m["method"] == "sendMessage"]
+    assert any("تم تحميل" in t and "Lookups Session" in t and str(lessons) in t for t in texts), texts
+    assert any("الفرق" in t for t in texts)
+    docs = [m for m in sent if m["method"] == "sendDocument"]
+    assert len(docs) == 2 and all(m["is_pdf"] for m in docs), "his lecturer's brief + difference; the newest's were already sent"
+    assert not list(root.rglob("*.part"))
+
+    n = len(st.telegram)
+    run()
+    assert len(st.telegram) == n, "a second run has nothing new to say"

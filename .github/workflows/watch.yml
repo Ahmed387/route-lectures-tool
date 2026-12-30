@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "watch or newest"
+        description: "watch, newest or newest-pc"
         required: true
         default: watch
 
@@ -69,6 +69,6 @@ jobs:
           RLT_STORE_PDF_IN_DRIVE: ${{ vars.RLT_STORE_PDF_IN_DRIVE || '1' }}
         run: |
           case "$RLT_MODE" in
-            watch|newest) python -m rlt "$RLT_MODE" ;;
-            *) echo "mode must be watch or newest"; exit 1 ;;
+            watch|newest|newest-pc) python -m rlt "$RLT_MODE" ;;
+            *) echo "mode must be watch, newest or newest-pc"; exit 1 ;;
           esac

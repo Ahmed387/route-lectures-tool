@@ -136,7 +136,8 @@ def _job(st: dict[str, Any], results: str, lesson: dict[str, Any], others: list[
 
 
 # ---------------------------------------------------------------- newest
-def run_newest(cfg: Config) -> int:
+def run_newest(cfg: Config, quiet: bool = False) -> int:
+    """quiet: only put the newest lecture's PDFs on the PC list (they were already sent on Telegram)."""
     bridge, drive, results, st = _open(cfg)
     ready = [l for l in _lessons(st) if l.get("ready")]
     if not ready:
@@ -147,12 +148,13 @@ def run_newest(cfg: Config) -> int:
     log(f"newest: 1 lecture, {len(others)} matching lectures of other engineers")
     tg = Telegram(cfg, st.get("owner_chat_id"))
     who = html.escape(_eng_name(st, newest))
-    tg.send(f"🆕 <b>آخر محاضرة نزلت:</b> {html.escape(newest.get('title', ''))} ({who})\n"
-            + (f"بحللها وبقارنها بـ {len(others)} محاضرة مقابلة عند باقي المهندسين. البريف والمقارنة هيوصلوك هنا PDF."
-               if others else "ملقتش محاضرة مقابلة عند باقي المهندسين، فهبعتلك البريف بس."))
+    if not quiet:
+        tg.send(f"🆕 <b>آخر محاضرة نزلت:</b> {html.escape(newest.get('title', ''))} ({who})\n"
+                + (f"بحللها وبقارنها بـ {len(others)} محاضرة مقابلة عند باقي المهندسين. البريف والمقارنة هيوصلوك هنا PDF."
+                   if others else "ملقتش محاضرة مقابلة عند باقي المهندسين، فهبعتلك البريف بس."))
     out: dict[str, Any] = {}
     run_job(cfg, "newest-" + time.strftime("%Y%m%d%H%M"), bridge, job=_job(st, results, newest, others, "newest"),
-            out=out)
+            quiet=quiet, out=out)
     # He wants the lecture, its brief and the difference on his PC too.
     _, deep = _patterns()
     man = drive.read_json(results, "pc_manifest.json") or {}

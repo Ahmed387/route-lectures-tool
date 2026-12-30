@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     j = sub.add_parser("job")
     j.add_argument("job_id")
     sub.add_parser("newest")
+    sub.add_parser("newest-pc")
     sub.add_parser("watch")
     loc = sub.add_parser("local")
     loc.add_argument("video")
@@ -45,9 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "job":
         run_job(cfg, args.job_id)
         return 0
-    if args.cmd in ("newest", "watch"):
+    if args.cmd in ("newest", "newest-pc", "watch"):
         from .watch import run_newest, run_watch
-        return run_newest(cfg) if args.cmd == "newest" else run_watch(cfg)
+        return run_watch(cfg) if args.cmd == "watch" else run_newest(cfg, quiet=args.cmd == "newest-pc")
     os.makedirs(args.out, exist_ok=True)
     chain = Chain(cfg)
     if args.cmd == "local":

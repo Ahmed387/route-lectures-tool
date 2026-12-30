@@ -217,6 +217,8 @@ def make_handler(st: FakeState):
                                         "pdf": raw[start:end + 5] if start >= 0 else b"",
                                         "file_name": fname.group(1).decode() if fname else "",
                                         "caption": cap.group(1).decode() if cap else ""})
+                elif "json" in ctype:
+                    st.telegram.append({"method": m.group(2), **json.loads(raw)})
                 else:
                     form = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
                     st.telegram.append({"method": m.group(2), **form})
