@@ -1,9 +1,11 @@
 """watch / newest: jobs built from the bot's saved catalog, run like GitHub Actions runs them."""
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 
 import fake_services as fs
 from make_test_lectures import build
@@ -143,3 +145,22 @@ def _pc_sync(st, base, tmp_path, man, ib):
     n = len(st.telegram)
     run()
     assert len(st.telegram) == n, "a second run has nothing new to say"
+
+    done = home / "done.json"
+    before = json.loads(done.read_text(encoding="utf-8-sig"))
+    # He deleted a lecture's folder: its remade PDFs don't bring it back, and the other lectures still work.
+    shutil.rmtree(lessons)
+    man_file = next(f for f in st.files.values() if f["name"] == "pc_manifest.json")
+    newer = json.loads(man_file["data"])
+    for x in newer["items"].values():
+        x["extras_version"] += 1
+    man_file["data"] = json.dumps(newer).encode()
+    # Another program holds done.json for 3 seconds meanwhile: the run waits for it instead of stopping.
+    held = open(done, "rb")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    threading.Timer(3, held.close).start()
+    run()
+    assert not lessons.exists(), "a deleted lecture stays deleted"
+    after = json.loads(done.read_text(encoding="utf-8-sig"))
+    assert after[mentors["id"]]["extras_version"] == before[mentors["id"]]["extras_version"] + 1
+    assert "failed" not in (home / "sync.log").read_text(encoding="utf-8")
