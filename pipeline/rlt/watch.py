@@ -86,8 +86,25 @@ def _eng_name(st: dict[str, Any], l: dict[str, Any]) -> str:
     return ((st.get("engineers") or {}).get(l.get("eng")) or {}).get("name", "")
 
 
+def _name(l: dict[str, Any]) -> str:
+    return l.get("name") or l.get("title") or ""
+
+
 def _text(l: dict[str, Any]) -> str:
-    return (l.get("name") or l.get("title") or "") + " " + " ".join(l.get("topics") or [])
+    return _name(l) + " " + " ".join(l.get("topics") or [])
+
+
+def fill_topics(drive: Drive, results: str, st: dict[str, Any]) -> None:
+    """The bot only learns the topics of lectures it asked for itself. For the others, take them from the
+    stored analyses, so a lecture called "Session 3" can still be matched."""
+    have = {f["name"] for f in drive.children(results)}
+    for l in _lessons(st):
+        name = f"analysis_{l['id']}.json"
+        if l.get("topics") or name not in have:
+            continue
+        a = drive.read_json(results, name) or {}
+        l["topics"] = ([t["name"] for t in a.get("topics") or [] if t.get("name")]
+                       or [p["title"] for p in a.get("timeline") or [] if p.get("title")])[:15]
 
 
 def spec(st: dict[str, Any], l: dict[str, Any], send_brief: bool) -> dict[str, Any]:
@@ -109,7 +126,8 @@ def matches(st: dict[str, Any], lesson: dict[str, Any], skip: re.Pattern | None 
             continue
         if skip and skip.search(_eng_name(st, o)):
             continue
-        s = similarity(_text(lesson), _text(o))
+        # Names alone too: many topics on one side only would hide two equal names.
+        s = max(similarity(_text(lesson), _text(o)), similarity(_name(lesson), _name(o)))
         if s >= MATCH_MIN and s > best.get(o["eng"], (0.0, {}))[0]:
             best[o["eng"]] = (s, o)
     return [o for _, o in sorted(best.values(), key=lambda x: -x[0])]
@@ -125,6 +143,7 @@ def _open(cfg: Config) -> tuple[Bridge, Drive, str, dict[str, Any]]:
     st = drive.read_json(results, "state.json")
     if not st:
         raise RuntimeError("bot state not found")
+    fill_topics(drive, results, st)
     return bridge, drive, results, st
 
 
