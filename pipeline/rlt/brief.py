@@ -93,12 +93,13 @@ def lesson_brief(a: dict[str, Any]) -> str:
 
 
 def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
+    who = c.get("baseline_who") or "محاضرك"
     def lab(lid: str) -> str:
         a = lessons.get(lid)
         return esc(label(a)) if a else "محاضرة مش محددة"
     topic = c.get("topic") or "المحاضرات المختارة"
     L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
-         "محاضرك: " + "، ".join(lab(x) for x in c.get("baseline", [])),
+         ("محاضرك" if who == "محاضرك" else "الأساسية") + ": " + "، ".join(lab(x) for x in c.get("baseline", [])),
          "قصاده: " + "، ".join(lab(x) for x in c.get("others", [])), ""]
     if c.get("source") == "extractive":
         L += ["⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.", ""]
@@ -108,7 +109,7 @@ def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
             L.append(f"• <b>{esc(t.get('track'))}</b>: {', '.join(lab(x) for x in t.get('lessons', []))}"
                      + (f" — {esc(t['summary'])}" if t.get("summary") else ""))
         L.append("")
-    L.append("<b>❗ اللي محاضرك مقالوش والباقيين قالوه</b>")
+    L.append(f"<b>❗ اللي {esc(who)} مقالوش والباقيين قالوه</b>")
     if c.get("missing_from_mine"):
         for m in c["missing_from_mine"]:
             star = "⭐ " if m.get("importance") == "high" else ""
@@ -116,7 +117,7 @@ def compare_brief(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
     else:
         L.append("• ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "• مفيش حاجة مهمة ناقصة 👌")
     if c.get("only_in_mine"):
-        L += ["", "<b>➕ محاضرك شرحه وهما لأ</b>"]
+        L += ["", f"<b>➕ {esc(who)} شرحه وهما لأ</b>"]
         L += [f"• {esc(m.get('point'))}" for m in c["only_in_mine"][:8]]
     if c.get("explained_differently"):
         L += ["", "<b>🔀 اتشرح بطريقة مختلفة</b>"]
@@ -164,16 +165,17 @@ def lesson_note(a: dict[str, Any]) -> str:
 
 
 def compare_note(c: dict[str, Any], lessons: dict[str, dict[str, Any]]) -> str:
+    who = c.get("baseline_who") or "محاضرك"
     topic = c.get("topic") or "المحاضرات المختارة"
     miss = len(c.get("missing_from_mine") or [])
     def labs(ids: Any) -> str:
         return "، ".join(esc(label(lessons[x])) for x in ids or [] if x in lessons)
 
     L = [f"⚖️ <b>مقارنة: {esc(topic)}</b>",
-         f"👤 محاضرك: {labs(c.get('baseline'))}",
+         f"👤 {'محاضرك' if who == 'محاضرك' else 'الأساسية'}: {labs(c.get('baseline'))}",
          f"🆚 قصاده: {labs(c.get('others'))}",
-         ("❗ فيه " + str(miss) + " نقطة محاضرك مقالهاش") if miss
-         else "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "👌 مفيش حاجة مهمة ناقصة عند محاضرك"]
+         ("❗ فيه " + str(miss) + f" نقطة {esc(who)} مقالهاش") if miss
+         else "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else f"👌 مفيش حاجة مهمة ناقصة عند {esc(who)}"]
     if c.get("incomplete"):
         L.append("⚠️ " + INCOMPLETE)
     if c.get("source") == "extractive":

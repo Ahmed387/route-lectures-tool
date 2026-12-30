@@ -93,10 +93,42 @@ def _merge_glossary(old: list[dict[str, Any]] | None, analyses: list[dict[str, A
     return sorted(out.values(), key=lambda g: g["term"].lower())
 
 
-def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str, Any]:
+class _NoReport:
+    """A job the bot didn't start: get tokens from it, but don't report done/failed for an id it doesn't know."""
+    def __init__(self, bridge: Bridge):
+        self._b = bridge
+        self.token = bridge.token
+
+    def done(self, *a: Any) -> None:
+        pass
+
+    def fail(self, *a: Any) -> None:
+        pass
+
+
+class _Silent:
+    """Stands in for Telegram when the results go to his PC instead (the PC sends them with the download)."""
+    def send(self, *a: Any, **k: Any) -> None:
+        pass
+
+    def send_file(self, *a: Any, **k: Any) -> None:
+        pass
+
+
+def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[str, Any] | None = None,
+            quiet: bool = False, out: dict[str, Any] | None = None) -> dict[str, Any]:
+    """job: given directly (watch/newest) instead of asked from the bot; then the bot isn't told about it.
+    quiet: send nothing on Telegram. out: collects the PDFs made ({"briefs": {id: path}, "compares": [(path, c)]})."""
     bridge = bridge or Bridge(cfg)
-    job = bridge.job(job_id)
-    tg = Telegram(cfg, job["chat_id"])
+    from_bot = job is None
+    if job is None:
+        job = bridge.job(job_id)
+    if not from_bot:
+        bridge = _NoReport(bridge)
+    out = out if out is not None else {}
+    out.setdefault("briefs", {})
+    out.setdefault("compares", [])
+    tg = _Silent() if quiet else Telegram(cfg, job["chat_id"])
     drive = Drive(cfg.drive_api, bridge.token)
     results = job["results_folder_id"]
     chain = Chain(cfg)
@@ -135,6 +167,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                     os.makedirs(wd0, exist_ok=True)
                     p = pdf.lesson_pdf(stored, [], os.path.join(wd0, f"{lid}.pdf"), cfg.pdf_max_shots)
                     tg.send_file(p, brief.caption(stored), brief.file_name(stored))
+                    out["briefs"][lid] = p
                 summary["lessons"].append(_lesson_summary(stored, cached=True))
                 continue
             tg.send(f"⏳ بحلل: <b>{esc(lesson.get('person'))} – {esc(lesson.get('title'))}</b> ({n}/{len(job['lessons'])})")
@@ -153,6 +186,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
                 p = pdf.lesson_pdf(a, shots, os.path.join(wd, f"{lid}.pdf"), cfg.pdf_max_shots)
                 tg.send(brief.lesson_note(a))
                 tg.send_file(p, brief.caption(a), brief.file_name(a))
+                out["briefs"][lid] = p
                 if cfg.store_pdf_in_drive:
                     with open(p, "rb") as fh:
                         drive.upload(results, f"lecture_{lid}.pdf", fh.read(), "application/pdf")
@@ -165,9 +199,13 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None) -> dict[str,
             others = [analyses[x] for x in cmp_spec.get("others", []) if x in analyses]
             if base and others:
                 c = compare(chain, base, others, cmp_spec.get("topic", ""))
+                own = [x for x in job.get("lessons", []) if x["lesson_id"] in cmp_spec.get("baseline", [])]
+                if own and not any(x.get("is_mine") for x in own):
+                    c["baseline_who"] = own[0].get("person") or "المحاضرة دي"  # not his own lecturer
                 c["job_id"] = job_id
                 drive.upload_json(results, f"{cname}.json", c)
                 p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"{cname}.pdf"))
+                out["compares"].append((p, c))
                 tg.send(brief.compare_note(c, analyses))
                 topic = c.get("topic") or "، ".join(brief.label(x) for x in base + others)
                 tg.send_file(p, f"المقارنة كاملة: {topic}", brief.safe_name(f"مقارنة - {topic}"))

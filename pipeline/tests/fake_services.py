@@ -134,6 +134,11 @@ def make_handler(st: FakeState):
                     return self._send(401, {"error": "auth"})
                 parts = u.path.split("/")
                 if len(parts) == 4:  # list
+                    g = re.match(r"name='(.+)' and mimeType='application/vnd.google-apps.folder'", q.get("q", ""))
+                    if g:  # search his whole Drive for a folder by name
+                        files = [st.meta(f) for f in st.files.values()
+                                 if f["name"] == g.group(1) and f["mimeType"] == "application/vnd.google-apps.folder"]
+                        return self._send(200, {"files": files})
                     m = re.match(r"'([^']+)' in parents and (?:name='(.+)' and )?trashed=false", q.get("q", ""))
                     parent, name = m.group(1), m.group(2)
                     files = [st.meta(f) for f in st.files.values()

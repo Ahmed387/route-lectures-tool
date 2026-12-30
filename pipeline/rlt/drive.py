@@ -115,6 +115,21 @@ class Drive:
         files = retry(call, what="drive find")
         return files[0] if files else None
 
+    def find_folder(self, name: str) -> dict[str, Any] | None:
+        """A folder of his own with this name, anywhere in his Drive (newest first)."""
+        safe = name.replace("\\", "\\\\").replace("'", "\\'")
+
+        def call():
+            r = requests.get(f"{self.base}/drive/v3/files",
+                             params={"q": f"name='{safe}' and mimeType='application/vnd.google-apps.folder' "
+                                          "and trashed=false and 'me' in owners",
+                                     "fields": "files(id,name,createdTime)", "orderBy": "createdTime desc"},
+                             headers=self._h(), timeout=30)
+            r.raise_for_status()
+            return r.json().get("files", [])
+        files = retry(call, what="drive find folder")
+        return files[0] if files else None
+
     def read_json(self, folder_id: str, name: str) -> Any | None:
         f = self.find(folder_id, name)
         if not f:

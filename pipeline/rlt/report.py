@@ -378,12 +378,13 @@ def lesson_pdf(a: dict[str, Any], shots: list[dict[str, Any]], path: str, max_sh
 # ---------------------------------------------------------------- comparison
 
 def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str) -> str:
+    who = c.get("baseline_who") or "محاضرك"
     def lab(lid: Any) -> str:
         x = lessons.get(lid)
         return e(f"{x.get('person', '')} – {x.get('title', '')}") if x else "محاضرة مش محددة"
 
     s = [_cover("مقارنة محاضرات", "مقارنة: " + (c.get("topic") or "المحاضرات المختارة"),
-                ["محاضرك: " + "، ".join(lab(x) for x in c.get("baseline", [])),
+                [("محاضرك" if who == "محاضرك" else "الأساسية") + ": " + "، ".join(lab(x) for x in c.get("baseline", [])),
                  "قصاده: " + "، ".join(lab(x) for x in c.get("others", []))])]
     if c.get("source") == "extractive":
         s.append("<div class='warn'>⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.</div>")
@@ -402,14 +403,14 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
                          f"{'، '.join(lab(x) for x in t.get('lessons', []))}<br>{e(t.get('summary'))}</div></div>"
                          for t in c.get("tracks", [])) + "</section>")
     miss = c.get("missing_from_mine", [])
-    s.append(f"<section class='miss'>{_h2('❗', 'اللي محاضرك مقالوش والباقيين قالوه')}" +
+    s.append(f"<section class='miss'>{_h2('❗', f'اللي {who} مقالوش والباقيين قالوه')}" +
              ("".join(f"<div>{badge(m.get('importance'))} {e(m.get('point'))}"
                       + (f"<div class='muted'>{lab(m['from_lesson'])} • {rng(m.get('start', 0), m.get('end', 0), lessons.get(m['from_lesson']))}</div>"
                          if m.get("from_lesson") else "<div class='muted'>المحاضرة مش محددة</div>") + "</div>" for m in miss)
               or ("<div>ملقتش حاجة ناقصة في اللي اتحلل</div>" if c.get("incomplete")
                   else "<div>مفيش حاجة مهمة ناقصة 👌</div>")) + "</section>")
     if c.get("only_in_mine"):
-        s.append(f"<section class='tasks'>{_h2('✅', 'محاضرك شرحه وهما لأ')}" +
+        s.append(f"<section class='tasks'>{_h2('✅', f'{who} شرحه وهما لأ')}" +
                  "".join(f"<div>{e(m.get('point'))} {rng(m.get('start', 0), m.get('end', 0), lessons.get(m.get('lesson')))}</div>" for m in c["only_in_mine"])
                  + "</section>")
     if c.get("explained_differently"):

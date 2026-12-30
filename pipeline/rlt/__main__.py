@@ -1,6 +1,8 @@
 """Command line.
 
   python -m rlt job JOB_ID                      run a job from the bot (used by GitHub Actions)
+  python -m rlt newest                          analyze + compare the newest lecture, send it on Telegram
+  python -m rlt watch                           prepare his lecturer's lectures (+ brief and difference PDFs) for his PC
   python -m rlt local VIDEO --title T --person P [--role lecturer] [--docs a.pdf] --out DIR
   python -m rlt local-compare DIR/analysis_a.json --others DIR/analysis_b.json --out DIR [--topic T]
 """
@@ -22,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     j = sub.add_parser("job")
     j.add_argument("job_id")
+    sub.add_parser("newest")
+    sub.add_parser("watch")
     loc = sub.add_parser("local")
     loc.add_argument("video")
     loc.add_argument("--title", required=True)
@@ -41,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "job":
         run_job(cfg, args.job_id)
         return 0
+    if args.cmd in ("newest", "watch"):
+        from .watch import run_newest, run_watch
+        return run_newest(cfg) if args.cmd == "newest" else run_watch(cfg)
     os.makedirs(args.out, exist_ok=True)
     chain = Chain(cfg)
     if args.cmd == "local":
