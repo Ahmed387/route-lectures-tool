@@ -234,6 +234,12 @@ def _store_extras(drive: Drive, results: str, st: dict[str, Any], it: dict[str, 
 
 
 def _save(drive: Drive, results: str, st: dict[str, Any], man: dict[str, Any], items: dict[str, Any]) -> None:
+    # Another run (watch / newest-pc) may have written the list meanwhile: keep what it added.
+    latest = (drive.read_json(results, "pc_manifest.json") or {}).get("items") or {}
+    for k, other in latest.items():
+        mine = items.get(k)
+        if mine is None or int(other.get("extras_version") or 0) > int(mine.get("extras_version") or 0):
+            items[k] = other
     man.update({"items": items, "chat_id": st.get("owner_chat_id"),
                 "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
     drive.upload_json(results, "pc_manifest.json", man)

@@ -16,7 +16,8 @@ on:
         default: watch
 
 concurrency:
-  group: watch-${{ inputs.mode || 'watch' }}
+  # newest and newest-pc share a queue, so newest-pc reuses what newest just analyzed
+  group: ${{ (inputs.mode || 'watch') == 'watch' && 'watch-watch' || 'watch-newest' }}
   cancel-in-progress: false
 
 permissions:
