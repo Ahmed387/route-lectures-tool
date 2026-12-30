@@ -1,0 +1,80 @@
+"""A weak brief (the good models were busy) is made again later, without bothering him if it's still weak."""
+import time
+
+import pytest
+
+from rlt import watch
+from rlt.config import Config
+
+GOOD = {"status": "full", "sources": ["gemini"]}
+WEAK = {"status": "partial", "sources": ["gemini", "ollama"]}
+OLD = "2020-01-01T00:00:00Z"
+
+
+class FakeDrive:
+    def __init__(self, stored=None):
+        self.files = {f"analysis_{k}.json": v for k, v in (stored or {}).items()}
+
+    def read_json(self, folder, name):
+        return self.files.get(name)
+
+    def upload_json(self, folder, name, data):
+        self.files[name] = data
+
+    def upload(self, folder, name, data, mime):
+        return name
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF")
+    v = {"id": "v1", "md5": "m1"}
+    st = {"owner_chat_id": 1, "engineers": {"e1": {"name": "Eng Ibrahim"}},
+          "lessons": {"l1": {"id": "l1", "eng": "e1", "title": "Lookups", "ready": True, "video": v,
+                             "videos": [v], "date": "2026-12-20"}}}
+
+    def go(item, result, stored=None):
+        drive = FakeDrive(stored)
+        drive.files["pc_manifest.json"] = {"items": {"l1": {"sig": ["m1"], "diff_with": [], "extras_version": 1,
+                                                            "extras": [{"id": "x"}], **item}}}
+        calls = []
+
+        def job(*a, out, **k):
+            calls.append(1)
+            out.update({"briefs": {"l1": str(pdf)}, "compares": [], "analyses": {"l1": result}})
+        monkeypatch.setattr(watch, "run_job", job)
+        monkeypatch.setattr(watch, "_open", lambda cfg: (None, drive, "r", st))
+        watch.run_watch(Config())
+        return len(calls), drive.files["pc_manifest.json"]["items"]["l1"]
+    return go
+
+
+def test_weak_is_replaced_by_a_good_one(run):
+    n, it = run({"weak": True, "extras_at": OLD}, GOOD)
+    assert n == 1 and it["extras_version"] == 2 and it["weak"] is False
+
+
+def test_still_weak_is_not_sent_again(run):
+    n, it = run({"weak": True, "extras_at": OLD, "retries": 1}, WEAK)
+    assert n == 1 and it["extras_version"] == 1 and it["retries"] == 2
+
+
+@pytest.mark.parametrize("item", [
+    {"weak": False, "extras_at": OLD},
+    {"weak": True, "extras_at": OLD, "retries": watch.RETRY_MAX},
+    {"weak": True, "extras_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+])
+def test_no_retry(run, item):
+    assert run(item, GOOD)[0] == 0
+
+
+@pytest.mark.parametrize("stored,calls", [(WEAK, 1), (GOOD, 0)])
+def test_pdfs_made_before_the_flag_existed(run, stored, calls):
+    assert run({"extras_at": OLD}, GOOD, {"l1": stored})[0] == calls
+
+
+def test_note_doesnt_reassure_when_incomplete():
+    note = watch.diff_note({"incomplete": ["l1"]}, {}, 1)
+    assert "👌" not in note and "⚠️" in note
+    assert "👌" in watch.diff_note({}, {}, 1)
