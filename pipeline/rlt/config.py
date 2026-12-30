@@ -59,7 +59,7 @@ class Config:
     groq_asr_model: str = field(default_factory=lambda: _env("RLT_GROQ_ASR_MODEL", "whisper-large-v3-turbo"))
     mistral_model: str = field(default_factory=lambda: _env("RLT_MISTRAL_MODEL", "mistral-small-latest"))
     openrouter_model: str = field(default_factory=lambda: _env(
-        "RLT_OPENROUTER_MODEL", "z-ai/glm-5.3:free,google/gemma-4-26b-a4b-it:free,openrouter/free"))
+        "RLT_OPENROUTER_MODEL", "z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,openrouter/free"))
     cf_model: str = field(default_factory=lambda: _env("RLT_CF_MODEL", "@cf/google/gemma-4-26b-a4b-it"))
     ollama_model: str = field(default_factory=lambda: _env("RLT_OLLAMA_MODEL", "qwen2.5:3b"))
     ollama_url: str = field(default_factory=lambda: _env("RLT_OLLAMA_URL", "http://127.0.0.1:11434"))
