@@ -145,3 +145,15 @@ def test_check_passes_when_configured_ones_work_and_names_missing_keys(capsys):
 def test_strongest_model_is_asked_first():
     assert [p.name for p in L.build(Config())] == [
         "gemini", "gemini2", "openrouter", "cloudflare", "groq", "mistral", "ollama"]
+
+
+def test_check_calls_a_busy_provider_busy_not_broken(capsys):
+    assert L.check_providers([P("gemini", busy("gemini"))]) == 0
+    assert "gemini: busy now" in capsys.readouterr().out
+
+
+def test_check_names_the_model_that_answered(monkeypatch, capsys):
+    reply = resp(200, {"model": "b/y:free", "choices": [{"message": {"content": '{"ok": 1}'}}]})
+    monkeypatch.setattr(L.requests, "post", lambda url, **k: reply)
+    L.check_providers([_openrouter(openrouter_model="a/x:free,b/y:free")])
+    assert "openrouter: ok (b/y:free)" in capsys.readouterr().out

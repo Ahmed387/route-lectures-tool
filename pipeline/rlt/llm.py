@@ -143,6 +143,7 @@ class OpenAICompat(Provider):
                  extra: dict[str, str] | None = None, free_only: bool = False):
         self.name, self.base, self.key, self.model = name, base.rstrip("/"), key, model
         self.free_only = free_only
+        self.answered = ""  # the model that gave the last reply
         self.json_mode, self.extra = json_mode, extra or {}
         self._looked = False
 
@@ -184,6 +185,7 @@ class OpenAICompat(Provider):
             r = requests.post(f"{self.base}/chat/completions", headers=headers, json=body, timeout=300)
         _check(r, self.name)
         try:
+            self.answered = r.json().get("model", "")
             return r.json()["choices"][0]["message"]["content"]
         except (KeyError, IndexError) as e:
             raise ProviderError(f"{self.name} empty reply") from e
@@ -284,7 +286,7 @@ def build(cfg: Config) -> list[Provider]:
 
 
 def check_providers(providers: list[Provider]) -> int:
-    """Ask every configured online provider one tiny question. 0 = all of them answered."""
+    """Ask every configured online provider one tiny question. 0 = none is broken (busy is not broken)."""
     bad = 0
     for p in providers:
         if p.name in WEAK_MODELS:
@@ -297,8 +299,11 @@ def check_providers(providers: list[Provider]) -> int:
                                       'اشرح في جملة واحدة يعني إيه جدول في Excel. الرد: {"answer": "..."}'))
             if not data:
                 raise ValueError("empty")
-            print(f"{p.name}: ok ({getattr(p, 'model', '')})")
+            print(f"{p.name}: ok ({getattr(p, 'answered', '') or getattr(p, 'model', '')})")
         except (ProviderError, ValueError, KeyError, TypeError, requests.RequestException) as e:
+            if getattr(e, "temporary", False):
+                print(f"{p.name}: busy now ({e})")
+                continue
             bad += 1
             print(f"{p.name}: FAILED ({e if isinstance(e, ProviderError) else type(e).__name__})")
     return 1 if bad else 0
