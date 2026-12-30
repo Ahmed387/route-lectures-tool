@@ -192,16 +192,30 @@ function To-Hash($o) {
     if ($o) { foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value } }
     return $h
 }
-$Done = @{}
-if (Test-Path -LiteralPath $DoneFile) {
-    $raw = Get-Content -LiteralPath $DoneFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($p in $raw.PSObject.Properties) { $Done[$p.Name] = To-Hash $p.Value }
+# Another program (antivirus, backup...) may hold the file for a moment: try again instead of stopping.
+function Retry-File([scriptblock]$do) {
+    for ($i = 1; ; $i++) {
+        try { return (& $do) } catch { if ($i -ge 20) { throw } ; Start-Sleep -Milliseconds 500 }
+    }
 }
-function Save-Done { $Done | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $DoneFile -Encoding UTF8 }
+$Done = @{}
+$script:Saved = ''
+function Save-Done {
+    $json = $Done | ConvertTo-Json -Depth 6
+    if ($json -eq $script:Saved) { return }
+    $tmp = "$DoneFile.tmp"
+    Retry-File { [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($true))) }
+    Retry-File { Move-Item -LiteralPath $tmp -Destination $DoneFile -Force -ErrorAction Stop }
+    $script:Saved = $json
+}
 
 # ------------------------------------------------------------------ main
 try {
     if (-not (Test-OnWifi)) { exit 0 }
+    if (Test-Path -LiteralPath $DoneFile) {
+        $raw = (Retry-File { [IO.File]::ReadAllText($DoneFile) }) | ConvertFrom-Json
+        foreach ($p in $raw.PSObject.Properties) { $Done[$p.Name] = To-Hash $p.Value }
+    }
     $results = Get-Json "$Api`?q=$(Q "name='Route_Lectures_Results' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'me' in owners")&fields=files(id)&orderBy=createdTime%20desc"
     if (-not $results -or -not $results.files.Count) { Log 'results folder not found'; exit 0 }
     $resId = $results.files[0].id
@@ -224,10 +238,19 @@ try {
         Sort-Object { [string]$_.date })
     foreach ($it in $items) {
         if (-not (Test-OnWifi)) { break }
+        try {
         $st = $Done[$it.id]
         if (-not $st) { $st = @{} ; $Done[$it.id] = $st }
         $new = New-Object System.Collections.ArrayList
         $dir = [string]$st.dir
+        if ($st.files -and $dir -and -not (Test-Path -LiteralPath $dir)) {
+            # He moved the lecture's folder (follow it) or deleted it (leave it deleted).
+            $moved = @($it.files) | ForEach-Object { $have[(Safe $_.name).ToLowerInvariant() + '|' + $_.size] } |
+                Where-Object { $_ } | Select-Object -First 1
+            if (-not $moved) { continue }
+            $dir = Split-Path -Parent $moved
+            $st.dir = $dir
+        }
 
         # 1. The lecture files (skip what he already has, wherever it is under the root folder).
         if (-not $st.files) {
@@ -297,6 +320,11 @@ try {
             $st.pending = @()
         }
         Save-Done
+        } catch {
+            # One lecture's problem doesn't hold up the others; it's tried again next time.
+            if ($_.Exception.Message -eq 'wifi-lost') { throw }
+            Log ("lecture $($it.id) failed: " + ($_.Exception.Message -replace '(bot)[0-9]+:[A-Za-z0-9_-]+', '$1***'))
+        }
     }
 } catch {
     Log ("stopped: " + ($_.Exception.Message -replace '(bot)[0-9]+:[A-Za-z0-9_-]+', '$1***'))
