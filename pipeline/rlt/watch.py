@@ -272,6 +272,7 @@ def run_watch(cfg: Config) -> int:
     live = {l["id"] for l in _lessons(st)}
     for k, it in items.items():
         it["gone"] = k not in live
+    _save(drive, results, st, man, items)  # the PC can start downloading the lectures while the PDFs are made
 
     done = 0
     for l in sorted(targets, key=lambda x: str(x.get("date") or ""), reverse=True):
