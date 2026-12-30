@@ -1,8 +1,10 @@
-# By hand: asks each AI provider one small question, to see which keys work. Sends no lecture content.
+# By hand, or when a pull request changes the provider code: asks each AI provider one small question, to see which keys work. Sends no lecture content.
 name: check-ai
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths: [pipeline/rlt/llm.py, pipeline/rlt/config.py, .github/workflows/check-ai.yml]
 
 permissions:
   contents: read
