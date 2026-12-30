@@ -9,7 +9,7 @@ function makeWorld() {
   const W = {
     props: {}, cache: new Map(), triggers: [], clockOffset: 0,
     tg: [], github: [], sheets: [], files: {}, nextMsgId: 100,
-    githubCode: 204,
+    githubCode: 204, watchState: 'active',
   };
   const RealDate = Date;
   class FakeDate extends RealDate {
@@ -94,6 +94,7 @@ function makeWorld() {
         W.github.push({ url: u, method: opts.method, body: opts.payload ? JSON.parse(opts.payload) : null,
           auth: opts.headers.Authorization });
         if (u.includes('/runs')) return resp(200, { workflow_runs: [{ status: 'completed', conclusion: 'success' }] });
+        if (u.endsWith('/workflows/watch.yml')) return resp(200, { state: W.watchState });
         return resp(W.githubCode, '');
       }
       throw new Error('unexpected fetch ' + u);

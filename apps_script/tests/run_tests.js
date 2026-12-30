@@ -493,6 +493,31 @@ test('a part added while the job runs leaves the lesson as new when it finishes'
   assert.strictEqual(s2.lessons[r.parts].status, 'new');
 });
 
+const enables = W => W.github.filter(g => g.url.endsWith('/workflows/watch.yml/enable') && g.method === 'put').length;
+
+test('the timer turns the watch back on when GitHub stopped it for inactivity', () => {
+  const W = paired();
+  W.watchState = 'disabled_inactivity';
+  W.ctx.timerScan();
+  assert.strictEqual(enables(W), 1);
+});
+
+test('the timer leaves the watch alone when it runs or when he stopped it himself', () => {
+  for (const s of ['active', 'disabled_manually']) {
+    const W = paired();
+    W.watchState = s;
+    W.ctx.timerScan();
+    assert.strictEqual(enables(W), 0, s);
+  }
+});
+
+test('GitHub being unreachable does not stop the lesson scan', () => {
+  const W = paired();
+  W.ctx.github_ = () => { throw new Error('down'); };
+  W.ctx.timerScan();
+  assert(state(W).last_scan);
+});
+
 test('dist/AllInOne.gs (the file he pastes) is up to date with the sources', () => {
   const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
   const bundle = fs.readFileSync(path.join(dir, '..', 'dist', 'AllInOne.gs'), 'utf8');

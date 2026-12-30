@@ -15,6 +15,7 @@ const CFG = {
   SHEET_NAME: 'Route Lectures Map',
   STATE_FILE: 'state.json',
   WORKFLOW: 'analyze.yml',
+  WATCH_WORKFLOW: 'watch.yml',
   BRANCH: 'main',
   STABLE_MINUTES: 20,        // video size must stay the same this long before it counts as uploaded
   MAX_DEPTH: 4,              // how many folder levels under an engineer are searched for lessons
