@@ -132,3 +132,36 @@ def test_cpu_model_gives_times_from_the_pauses(monkeypatch):
         run=lambda pcm, language: types.SimpleNamespace(text=f"{len(pcm) // 16000} ثواني")))
     segs = T._cleo(Config(), _chunks(2)[1])
     assert [(s.start, s.end, s.text) for s in segs] == [(601.0, 603.0, "2 ثواني"), (610.0, 620.0, "10 ثواني")]
+
+
+def test_cpu_engines_stop_at_the_lecture_time_limit(monkeypatch):
+    """A slow engine must not push the run past GitHub's limit: what is left is marked as missing."""
+    from rlt import transcribe as T
+    now = [0.0]
+    monkeypatch.setattr(T.time, "monotonic", lambda: now[0])
+
+    def slow(ch):
+        now[0] += 60
+        return "ok"
+
+    cfg, _ = _engines(monkeypatch, "cohere,groq,local", cohere=slow, local=slow,
+                      groq=lambda ch: "api" if ch.index == 2 else _raise(T.ASRError("groq http 500")))
+    cfg.asr_max_seconds = 100
+    tr = T.transcribe(cfg, _chunks(4))
+    assert tr.engines == ["cohere", "cohere", "groq", "none"] and tr.missing == [(1800.0, 2400.0)]
+
+
+def test_cpu_model_with_no_text_hands_over_and_memory_is_freed(monkeypatch):
+    np = pytest.importorskip("numpy")
+    from rlt import transcribe as T
+    monkeypatch.setitem(__import__("sys").modules, "transcribe_cpp",
+                        types.SimpleNamespace(OutputTruncated=type("OT", (Exception,), {})))
+    closed = []
+    part = lambda n: types.SimpleNamespace(close=lambda: closed.append(n),  # noqa: E731
+                                           run=lambda pcm, language: types.SimpleNamespace(text=" "))
+    cfg, _ = _engines(monkeypatch, "cohere,groq", groq=lambda ch: "api")
+    monkeypatch.setitem(T._GGUF, cfg.cohere_asr_model, (part("model"), part("session")))
+    monkeypatch.setattr(T, "_pcm", lambda p: np.zeros(16000, np.float32))
+    monkeypatch.setattr(T, "_speech_pieces", lambda a: [(0, 16000)])
+    assert T.transcribe(cfg, _chunks(1)).engines == ["groq"]
+    assert closed == ["session", "model"] and not T._GGUF

@@ -154,13 +154,24 @@ def _gguf_session(spec: str):
         path, _, rev = spec.partition("@")
         repo, _, name = path.rpartition("/")
         try:
-            _GGUF[spec] = transcribe_cpp.Model(hf_hub_download(repo, name, revision=rev or None)).session()
+            model = transcribe_cpp.Model(hf_hub_download(repo, name, revision=rev or None))
+            _GGUF[spec] = (model, model.session())
         except Exception as e:  # noqa: BLE001
             _GGUF[spec] = None  # do not try the download again for every chunk
             log(f"asr model {name} did not load: {type(e).__name__}: {str(e)[:160]}")
     if _GGUF[spec] is None:
         raise ASRError("model not installed")
-    return _GGUF[spec]
+    return _GGUF[spec][1]
+
+
+def _free_models() -> None:
+    """Give the runner its memory back: the AI step may start a model of its own."""
+    global _LOCAL_MODEL
+    for pair in _GGUF.values():
+        for x in reversed(pair or ()):
+            x.close()
+    _GGUF.clear()
+    _LOCAL_MODEL = None
 
 
 def _gguf(cfg: Config, chunk: AudioChunk, spec: str) -> list[Segment]:
@@ -169,7 +180,8 @@ def _gguf(cfg: Config, chunk: AudioChunk, spec: str) -> list[Segment]:
     audio = _pcm(chunk.path)
     lang = None if cfg.language in ("", "auto") else cfg.language
     out = []
-    for a, b in _speech_pieces(audio):
+    pieces = _speech_pieces(audio)
+    for a, b in pieces:
         try:
             text = session.run(audio[a:b], language=lang).text
         except OutputTruncated as e:  # the model started repeating itself: keep what it wrote before that
@@ -177,6 +189,8 @@ def _gguf(cfg: Config, chunk: AudioChunk, spec: str) -> list[Segment]:
         text = _no_loops(text)
         if text:
             out.append(Segment(chunk.start + a / 16000, chunk.start + b / 16000, text))
+    if pieces and not out:
+        raise ASRError("no text for a chunk with speech")
     return out
 
 
@@ -249,19 +263,32 @@ def _sphinx(cfg: Config, chunk: AudioChunk) -> list[Segment]:
 ENGINES = {"cleo": _cleo, "cohere": _cohere, "groq-large": _groq_large, "groq": _groq, "cloudflare": _cloudflare,
            "local": _local, "sphinx": _sphinx}
 WEAK = {"local", "sphinx"}  # only after waiting for a better engine's limit to end
+ON_CPU = {"cohere", "cleo", "local", "sphinx"}
 
 
 def transcribe(cfg: Config, chunks: list[AudioChunk]) -> Transcript:
+    try:
+        return _transcribe(cfg, chunks)
+    finally:
+        _free_models()
+
+
+def _transcribe(cfg: Config, chunks: list[AudioChunk]) -> Transcript:
     order = [e.strip() for e in cfg.asr_order.split(",") if e.strip() in ENGINES]
     strong, weak = [e for e in order if e not in WEAK], [e for e in order if e in WEAK]
     tr = Transcript()
     disabled: set[str] = set()
     limited: dict[str, float] = {}  # engine -> when its limit ends
     waited = 0.0
+    began = time.monotonic()
+
+    def late() -> bool:
+        """Past this lecture's time: only the quick APIs from here on, so the run still ends with its PDFs."""
+        return time.monotonic() - began > cfg.asr_max_seconds
 
     def attempt(names: list[str], ch: AudioChunk) -> tuple[str, list[Segment]] | None:
         for name in names:
-            if name in disabled or limited.get(name, 0.0) > time.time():
+            if name in disabled or limited.get(name, 0.0) > time.time() or (name in ON_CPU and late()):
                 continue
             limited.pop(name, None)
             try:
@@ -281,7 +308,7 @@ def transcribe(cfg: Config, chunks: list[AudioChunk]) -> Transcript:
         # Every good engine is at its limit: wait for the first one to come back (better than the weak
         # engines), within a total budget so the run still ends in time.
         for _ in range(2):
-            if got or not limited:
+            if got or not limited or late():
                 break
             name = min(limited, key=limited.get)
             pause = max(limited[name] - time.time(), 0.0)

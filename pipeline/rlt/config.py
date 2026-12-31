@@ -97,6 +97,8 @@ class Config:
     llm_pause: float = field(default_factory=lambda: float(_env("RLT_LLM_PAUSE", "4")))
     asr_wait_max: float = field(default_factory=lambda: float(_env("RLT_ASR_WAIT_MAX", "1500")))
     asr_wait_total: float = field(default_factory=lambda: float(_env("RLT_ASR_WAIT_TOTAL", "5400")))
+    # Most time one lecture's transcription may take before only the quick APIs are left
+    asr_max_seconds: float = field(default_factory=lambda: float(_env("RLT_ASR_MAX_SECONDS", "6600")))
     # Most time one run may spend waiting for busy good models before using the weak local one
     llm_wait_total: float = field(default_factory=lambda: float(_env("RLT_LLM_WAIT_TOTAL", "1800")))
     quota_wait: float = field(default_factory=lambda: float(_env("RLT_QUOTA_WAIT", "20")))
