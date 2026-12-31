@@ -32,7 +32,7 @@ RESULTS_NAME = "Route_Lectures_Results"
 MATCH_MIN = 0.25
 RETRY_HOURS = 12  # a weak brief (the good models were busy) is made again, at most this often
 RETRY_MAX = 5
-DIFF_VERSION = 2  # raise it when the comparison itself changes: the difference PDFs are then made again
+DIFF_VERSION = 3  # raise it when the comparison itself changes: the difference PDFs are then made again
 DEFAULT_DOWNLOAD = r"ibrahim|ابراهيم|إبراهيم|mentors?|منتور|المنتور|english|انجليزي|إنجليزي|الانجليزي|الإنجليزي"
 DEFAULT_ANALYZE = r"ibrahim|ابراهيم|إبراهيم"
 
@@ -403,13 +403,20 @@ def run_watch(cfg: Config) -> int:
         log(f"watch: lecture {done + 1}: {len(others)} matching lectures")
         out: dict[str, Any] = {}
         run_job(cfg, "watch", bridge, job=_job(st, results, l, others, "watch"), quiet=True, out=out,
-                deadline=started + budget)  # GitHub stops the job at 330 minutes, and one lecture can take 160
+                deadline=started + budget, strict=True)  # GitHub stops the job at 330 minutes, and one lecture can take 160
         others = [o for o in others if o["id"] in out["analyses"]]  # the rest join on a later run
         if it.get("extras") and not retry and int(it.get("diff_v") or 1) == DIFF_VERSION and it.get("diff_with") == sorted(o["id"] for o in others):
             log("watch: nothing new to compare with yet")
         elif retry and _is_weak(out):  # no better than what he has: don't send it to him again
             it.update({"retries": int(it.get("retries") or 0) + 1,
                        "extras_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        elif any(c.get("source") in WEAK_MODELS | {"extractive"} for _, c in out["compares"]):
+            # No good model was free for the comparison: never replace a PDF with a poor one, try on the next run.
+            log("watch: the comparison waits for the good models")
+            if not it.get("extras"):
+                out["compares"] = []
+                _store_extras(drive, results, st, it, l, out, [], sent=False)
+                it.update({"diff_with": None, "note": "البريف جاهز. ملف «الفرق» هيتعمل أول ما الموديلات القوية تفضى."})
         else:
             _store_extras(drive, results, st, it, l, out, others, sent=False)
         done += 1

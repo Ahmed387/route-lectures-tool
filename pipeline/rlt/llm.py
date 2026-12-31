@@ -319,6 +319,7 @@ class Chain:
         self.errors: list[str] = []
         self._last_call: dict[str, float] = {}
         self._waited = 0.0
+        self.strict = False  # True: rather no answer than one from the weak local model
 
     def live(self) -> list[Provider]:
         return [p for p in self.providers if p.name not in self.dead and p.available()]
@@ -341,7 +342,7 @@ class Chain:
             time.sleep(pause)
             self._waited += pause
             pause = min(pause * 2, 300.0)
-        got, _ = self._try(weak, system, prompt, images, validate)
+        got, _ = self._try([] if self.strict else weak, system, prompt, images, validate)
         if got:
             return got
         raise AllFailed("; ".join(self.errors[-8:]))

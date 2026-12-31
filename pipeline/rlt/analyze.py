@@ -136,8 +136,12 @@ def _windows(start: float, end: float, size: int) -> list[tuple[float, float]]:
 
 def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames: list[Keyframe],
                    docs_text: str, total: float, chunk_seconds: int,
-                   images_per_chunk: int = 4, parts: list[tuple[float, float]] | None = None) -> dict[str, Any]:
-    """parts: (start, end) of each video on the running clock; no window crosses from one video to the next."""
+                   images_per_chunk: int = 4, parts: list[tuple[float, float]] | None = None,
+                   done: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """parts: (start, end) of each video on the running clock; no window crosses from one video to the next.
+    done: chunks of an unfinished analysis of the same videos; the good ones aren't asked for again."""
+    ready = {(round(c["start"]), round(c["end"])): c for c in done or []
+             if c.get("source") not in WEAK_MODELS | {"extractive"}}
     title = lesson.get("title", "")
     person = lesson.get("person", "")
     role = "محاضر" if lesson.get("role") == "lecturer" else "منتور"
@@ -146,6 +150,11 @@ def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames:
     windows = [w for s, e in parts or [(0, total)] for w in _windows(s, e, chunk_seconds)]
     n = len(windows)
     for i, (a, b) in enumerate(windows):
+        if (round(a), round(b)) in ready:
+            chunks.append({**ready[(round(a), round(b))], "index": i})
+            used_ai += 1
+            log(f"chunk {i+1}/{n} kept from last time")
+            continue
         docs = ""
         if i == 0 and docs_text:
             docs = "\nSlides / files of this lesson (excerpt):\n" + docs_text[:3000] + "\n"
@@ -215,6 +224,7 @@ def analyze_lesson(chain: Chain, lesson: dict[str, Any], tr: Transcript, frames:
     if not tr.missing and not set(sources) & (WEAK_MODELS | {"extractive"}):
         status = "full"
     return {
+        **({} if status == "full" else {"chunks": chunks}),  # the next try goes on from here
         "schema": 1,
         "lesson_id": lesson.get("lesson_id"),
         "title": title, "person": person, "role": lesson.get("role", ""), "date": lesson.get("date", ""),
