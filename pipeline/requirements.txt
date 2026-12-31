@@ -8,4 +8,6 @@ arabic-reshaper>=3
 python-bidi>=0.4.2
 pytesseract>=0.3.10
 faster-whisper>=1.0
+transcribe-cpp==0.6.0
+huggingface_hub>=0.30
 weasyprint>=62
