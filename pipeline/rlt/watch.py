@@ -118,6 +118,48 @@ def spec(st: dict[str, Any], l: dict[str, Any], send_brief: bool) -> dict[str, A
             "docs": l.get("docs") or [], "send_brief": send_brief}
 
 
+_NUMBER = re.compile(r"(?:\b|_)(?:session|lecture|lec|s|سيشن|محاضره)\s*0*(\d{1,2})\b|^\s*\d{1,2}\.0*(\d{1,2})\b")
+_SUBJECTS = {"excel": r"excel|اكسل", "powerbi": r"power\s*bi", "sql": r"sql", "python": r"python|بايثون",
+             "statistics": r"statistic|احصاء", "tableau": r"tableau"}
+
+
+def _number(l: dict[str, Any]) -> int | None:
+    """2 for "Session 2", "Session_02", "Lec_2(...)", "[S2] ..." and "1.2 - ..." (the 2nd of subject 1)."""
+    for t in (_norm(_name(l)), _name(l)):  # _norm turns the dot of "1.2" into a space
+        m = _NUMBER.search(t)
+        if m:
+            return int(m[1] or m[2])
+    return None
+
+
+def _subjects(l: dict[str, Any]) -> set[str]:
+    videos = " ".join(v.get("name") or "" for v in l.get("videos") or [])
+    for text in (_name(l) + " " + (l.get("title") or ""), videos):  # the title includes the folder: "Session 2 (Excel)"
+        got = {k for k, rx in _SUBJECTS.items() if re.search(rx, _norm(text))}
+        if got:
+            return got
+    return set()
+
+
+def _days_apart(a: dict[str, Any], b: dict[str, Any]) -> float:
+    try:
+        x, y = (time.mktime(time.strptime(str(l["date"])[:10], "%Y-%m-%d")) for l in (a, b))
+    except (KeyError, ValueError):
+        return math.inf
+    return abs(x - y) / 86400
+
+
+def same_session(a: dict[str, Any], b: dict[str, Any]) -> float:
+    """"Session 2" and "Session_02" say nothing about their topic, and a lecture nobody analyzed yet has no topics.
+    The engineers teach the same plan together, so the same number, subject and weeks mean the same lecture."""
+    if _number(a) is None or _number(a) != _number(b):
+        return 0.0
+    sa, sb = _subjects(a), _subjects(b)
+    if sa and sb:
+        return 0.6 if sa & sb and _days_apart(a, b) <= 21 else 0.0
+    return 0.4 if _days_apart(a, b) <= 10 else 0.0
+
+
 def matches(st: dict[str, Any], lesson: dict[str, Any], skip: re.Pattern | None = None) -> list[dict[str, Any]]:
     """The best matching ready lecture of every other engineer (like the bot's suggestion)."""
     best: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -127,7 +169,8 @@ def matches(st: dict[str, Any], lesson: dict[str, Any], skip: re.Pattern | None 
         if skip and skip.search(_eng_name(st, o)):
             continue
         # Names alone too: many topics on one side only would hide two equal names.
-        s = max(similarity(_text(lesson), _text(o)), similarity(_name(lesson), _name(o)))
+        s = max(similarity(_text(lesson), _text(o)), similarity(_name(lesson), _name(o)),
+                same_session(lesson, o))
         if s >= MATCH_MIN and s > best.get(o["eng"], (0.0, {}))[0]:
             best[o["eng"]] = (s, o)
     return [o for _, o in sorted(best.values(), key=lambda x: -x[0])]
