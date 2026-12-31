@@ -116,9 +116,10 @@ class _Silent:
 
 
 def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[str, Any] | None = None,
-            quiet: bool = False, out: dict[str, Any] | None = None) -> dict[str, Any]:
+            quiet: bool = False, out: dict[str, Any] | None = None, deadline: float | None = None) -> dict[str, Any]:
     """job: given directly (watch/newest) instead of asked from the bot; then the bot isn't told about it.
-    quiet: send nothing on Telegram. out: collects the PDFs made ({"briefs": {id: path}, "compares": [(path, c)], "analyses": {id: a}})."""
+    quiet: send nothing on Telegram. out: collects the PDFs made ({"briefs": {id: path}, "compares": [(path, c)], "analyses": {id: a}}).
+    deadline: after this time no further lecture is started, except the first; the comparison uses what is ready."""
     bridge = bridge or Bridge(cfg)
     from_bot = job is None
     if job is None:
@@ -169,6 +170,9 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[st
                     tg.send_file(p, brief.caption(stored), brief.file_name(stored))
                     out["briefs"][lid] = p
                 summary["lessons"].append(_lesson_summary(stored, cached=True))
+                continue
+            if deadline and n > 1 and time.time() > deadline:
+                log(f"lesson {n}: left for the next run")
                 continue
             tg.send(f"⏳ بحلل: <b>{esc(lesson.get('person'))} – {esc(lesson.get('title'))}</b> ({n}/{len(job['lessons'])})")
             wd = os.path.join(cfg.workdir, f"l{n}")

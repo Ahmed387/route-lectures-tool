@@ -78,3 +78,56 @@ def test_note_doesnt_reassure_when_incomplete():
     note = watch.diff_note({"incomplete": ["l1"]}, {}, 1)
     assert "👌" not in note and "⚠️" in note
     assert "👌" in watch.diff_note({}, {}, 1)
+
+
+@pytest.fixture
+def three(monkeypatch, tmp_path):
+    """His lecture + two matching ones, of which only `ready` get analyzed before the time is up."""
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(b"%PDF")
+
+    def les(i, eng):
+        v = {"id": "v" + i, "md5": "m" + i}
+        return {"id": i, "eng": eng, "title": "Lookups", "ready": True, "video": v, "videos": [v], "date": "2026-12-20"}
+    st = {"owner_chat_id": 1, "engineers": {"e1": {"name": "Eng Ibrahim"}, "e2": {"name": "B"}, "e3": {"name": "C"}},
+          "lessons": {"l1": les("l1", "e1"), "l2": les("l2", "e2"), "l3": les("l3", "e3")}}
+    drive = FakeDrive()
+    monkeypatch.setattr(watch, "_open", lambda cfg: (None, drive, "r", st))
+
+    def go(ready):
+        def job(*a, out, deadline, **k):
+            assert deadline
+            out.update({"briefs": {"l1": str(pdf)}, "compares": [], "analyses": {x: GOOD for x in ["l1", *ready]}})
+        monkeypatch.setattr(watch, "run_job", job)
+        watch.run_watch(Config())
+        return drive.files["pc_manifest.json"]["items"]["l1"]
+    return go
+
+
+def test_what_is_ready_is_stored_and_the_rest_joins_later(three):
+    it = three(["l2"])
+    assert it["diff_with"] == ["l2"] and it["extras"] and it["extras_version"] == 1
+    assert three(["l2"])["extras_version"] == 1, "nothing new: not sent again"
+    it = three(["l2", "l3"])
+    assert it["diff_with"] == ["l2", "l3"] and it["extras_version"] == 2
+
+
+def test_time_up_skips_the_other_lectures_but_not_his(monkeypatch, tmp_path):
+    from rlt import pipeline
+    ran = []
+
+    def media(cfg, chain, lesson, videos, docs, wd):
+        ran.append(lesson["lesson_id"])
+        return {**GOOD, "lesson_id": lesson["lesson_id"]}, []
+    monkeypatch.setattr(pipeline, "process_media", media)
+    monkeypatch.setattr(pipeline, "_fetch_lesson_files", lambda *a: ([], []))
+    monkeypatch.setattr(pipeline, "Drive", lambda *a: FakeDrive())
+    monkeypatch.setattr(pipeline, "_merge_glossary", lambda *a: [])
+    cfg = Config()
+    cfg.workdir = str(tmp_path)
+    bridge = type("B", (), {"token": None})()
+    lessons = [{"lesson_id": i, "video": {"id": i}, "send_brief": False} for i in ("l1", "l2")]
+    out = {}
+    pipeline.run_job(cfg, "x", bridge, job={"chat_id": 1, "results_folder_id": "r", "lessons": lessons},
+                     quiet=True, out=out, deadline=time.time() - 1)
+    assert ran == ["l1"] and set(out["analyses"]) == {"l1"}

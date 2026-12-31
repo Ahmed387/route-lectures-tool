@@ -317,7 +317,7 @@ def run_watch(cfg: Config) -> int:
     bridge, drive, results, st = _open(cfg)
     want, deep = _patterns()
     max_new = int(os.environ.get("RLT_WATCH_MAX") or 2)
-    budget = float(os.environ.get("RLT_WATCH_MINUTES") or 240) * 60
+    budget = float(os.environ.get("RLT_WATCH_MINUTES") or 140) * 60
     started = time.time()
 
     man = drive.read_json(results, "pc_manifest.json") or {}
@@ -345,6 +345,7 @@ def run_watch(cfg: Config) -> int:
         elif _retry_due(drive, results, it):
             again.append((l, others, True))
 
+    new.sort(key=lambda x: bool(items[x[0]["id"]].get("extras")))  # no PDFs at all: first
     done = 0
     for l, others, retry in new + again:  # lectures without PDFs come before better versions of old ones
         it = items[l["id"]]
@@ -353,8 +354,12 @@ def run_watch(cfg: Config) -> int:
             break
         log(f"watch: lecture {done + 1}: {len(others)} matching lectures")
         out: dict[str, Any] = {}
-        run_job(cfg, "watch", bridge, job=_job(st, results, l, others, "watch"), quiet=True, out=out)
-        if retry and _is_weak(out):  # no better than what he has: don't send it to him again
+        run_job(cfg, "watch", bridge, job=_job(st, results, l, others, "watch"), quiet=True, out=out,
+                deadline=started + budget)  # GitHub stops the job at 330 minutes, and one lecture can take 160
+        others = [o for o in others if o["id"] in out["analyses"]]  # the rest join on a later run
+        if it.get("extras") and not retry and it.get("diff_with") == sorted(o["id"] for o in others):
+            log("watch: nothing new to compare with yet")
+        elif retry and _is_weak(out):  # no better than what he has: don't send it to him again
             it.update({"retries": int(it.get("retries") or 0) + 1,
                        "extras_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         else:
