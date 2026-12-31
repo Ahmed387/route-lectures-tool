@@ -70,6 +70,7 @@ Return JSON:
  "verdict": {{"fuller": "lesson_id", "clearer": "lesson_id", "why": "short reason, fair to everyone"}},
  "watch_list": [{{"lesson": "lesson_id", "start": "mm:ss", "end": "mm:ss", "why": "..."}}]
 }}
-Rules: put the most important missing points first. If the lectures teach different tracks
+Rules: list EVERY point that others explained and the BASELINE did not, from every lecture, however many
+they are; put the most important first. If the lectures teach different tracks
 (for example Excel vs Python), set same_track false and summarize each track separately; do not
 force a comparison between different tracks."""

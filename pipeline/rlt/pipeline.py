@@ -210,6 +210,9 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[st
                 own = [x for x in job.get("lessons", []) if x["lesson_id"] in cmp_spec.get("baseline", [])]
                 if own and not any(x.get("is_mine") for x in own):
                     c["baseline_who"] = own[0].get("person") or "المحاضرة دي"  # not his own lecturer
+                # Matching lectures that aren't analyzed yet: the PDF names them instead of looking final.
+                people = {x["lesson_id"]: x.get("person") or x.get("title", "") for x in job.get("lessons", [])}
+                c["pending"] = [people.get(x, "") for x in cmp_spec.get("others", []) if x not in analyses]
                 c["job_id"] = job_id
                 drive.upload_json(results, f"{cname}.json", c)
                 p = pdf.compare_pdf(c, analyses, os.path.join(cfg.workdir, f"{cname}.pdf"))

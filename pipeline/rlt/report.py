@@ -10,7 +10,7 @@ import io
 import re
 from typing import Any
 
-from .brief import INCOMPLETE, label, role_name
+from .brief import INCOMPLETE, label, pending_note, role_name
 from .quality import problems
 from .parts import blocks, split, split_range
 from .util import fmt_ts
@@ -390,6 +390,8 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
         s.append("<div class='warn'>⚠️ المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.</div>")
     if c.get("incomplete"):
         s.append(f"<div class='warn'>⚠️ {INCOMPLETE}</div>")
+    if pending_note(c):
+        s.append(f"<div class='warn'>⏳ {e(pending_note(c))}</div>")
     v = c.get("verdict") or {}
     if any(v.values()):
         s.append(f"<section>{_h2('🏁', 'الخلاصة')}<div class='verdict'>"
@@ -405,9 +407,10 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
     miss = c.get("missing_from_mine", [])
     s.append(f"<section class='miss'>{_h2('❗', f'اللي {who} مقالوش والباقيين قالوه')}" +
              ("".join(f"<div>{badge(m.get('importance'))} {e(m.get('point'))}"
-                      + (f"<div class='muted'>{lab(m['from_lesson'])} • {rng(m.get('start', 0), m.get('end', 0), lessons.get(m['from_lesson']))}</div>"
+                      + (f"<div class='muted'>{lab(m['from_lesson'])} • {rng(m.get('start', 0), m.get('end', 0), lessons.get(m['from_lesson']))}"
+                         + ("<br>وقالها كمان: " + "، ".join(lab(x) for x in m["also"]) if m.get("also") else "") + "</div>"
                          if m.get("from_lesson") else "<div class='muted'>المحاضرة مش محددة</div>") + "</div>" for m in miss)
-              or ("<div>ملقتش حاجة ناقصة في اللي اتحلل</div>" if c.get("incomplete")
+              or ("<div>ملقتش حاجة ناقصة في اللي اتحلل</div>" if c.get("incomplete") or c.get("pending")
                   else "<div>مفيش حاجة مهمة ناقصة 👌</div>")) + "</section>")
     if c.get("only_in_mine"):
         s.append(f"<section class='tasks'>{_h2('✅', f'{who} شرحه وهما لأ')}" +

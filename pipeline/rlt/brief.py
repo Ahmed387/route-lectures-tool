@@ -10,6 +10,11 @@ from .telegram import esc
 from .util import fmt_ts, parse_ts
 
 ROLE = {"lecturer": "محاضر", "mentor": "منتور"}
+def pending_note(c: dict[str, Any]) -> str:
+    names = [x for x in c.get("pending") or [] if x]
+    return f"لسه ما اتقارنش بـ: {'، '.join(names)}. هيتضافوا للملف ده لوحدهم أول ما محاضراتهم تتحلل." if names else ""
+
+
 INCOMPLETE = "فيه محاضرة في المقارنة تحليلها مش كامل، فممكن يكون فيه نقط ناقصة مش ظاهرة هنا."
 
 

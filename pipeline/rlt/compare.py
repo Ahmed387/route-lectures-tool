@@ -8,22 +8,43 @@ from typing import Any
 
 from . import prompts
 from .llm import AllFailed, Chain
-from .quality import is_complete
+from .quality import WEAK_MODELS, is_complete
 from .textutil import cosine
 from .util import fmt_ts, parse_ts
 
 
-def _compact(a: dict[str, Any], baseline: bool) -> dict[str, Any]:
+PROMPT_CHARS = 90000  # what the models get at once
+SAME_POINT = 0.6  # two lecturers' missing points this similar are one point
+
+
+def _compact(a: dict[str, Any], baseline: bool, subs: int = 4) -> dict[str, Any]:
     return {
         "lesson_id": a["lesson_id"], "who": a.get("person"), "role": a.get("role"),
         "BASELINE": baseline, "title": a.get("title"), "track": a.get("track"),
         "summary": a.get("summary", "")[:600],
         "topics": a.get("topics") or [{"name": p["title"], "start": p["start"], "end": p["end"],
-                                        "subpoints": p["subpoints"][:3]} for p in a.get("timeline", [])],
-        "timeline": [{"start": p["start"], "end": p["end"], "title": p["title"], "subpoints": p["subpoints"][:4]}
-                     for p in a.get("timeline", [])][:60],
+                                        "subpoints": p["subpoints"][:min(subs, 3)]} for p in a.get("timeline", [])],
+        "timeline": [{"start": p["start"], "end": p["end"], "title": p["title"], "subpoints": p["subpoints"][:subs]}
+                     for p in a.get("timeline", [])],
         "tasks": a.get("tasks", []),
     }
+
+
+def _payload(base: list[dict[str, Any]], others: list[dict[str, Any]]) -> str:
+    """All the lectures, always whole JSON. Too long: every lecture gets shorter, so none of them is cut off."""
+    text = ""
+    for subs, step in ((4, 1), (3, 1), (2, 1), (1, 1), (0, 1), (0, 2), (0, 4), (0, 8)):
+        lectures = [_compact(a, i < len(base), subs) for i, a in enumerate(base + others)]
+        for i, lec in enumerate(lectures):
+            lec["lesson_id"] = _alias(i)
+            if subs < 4:  # the timeline already says it
+                lec["topics"] = [{k: v for k, v in t.items() if k != "subpoints"} if isinstance(t, dict) else t
+                                 for t in lec["topics"]][::step]
+            lec["timeline"] = lec["timeline"][::step]
+        text = json.dumps(lectures, ensure_ascii=False)
+        if len(text) <= PROMPT_CHARS:
+            break
+    return text
 
 
 def _points(a: dict[str, Any]) -> list[dict[str, Any]]:
@@ -96,16 +117,13 @@ def _validate(d: Any) -> None:
         raise ValueError("compare shape")
 
 
-def compare(chain: Chain, base: list[dict[str, Any]], others: list[dict[str, Any]],
+def _compare(chain: Chain, base: list[dict[str, Any]], others: list[dict[str, Any]],
             topic: str = "") -> dict[str, Any]:
-    lectures = [_compact(a, True) for a in base] + [_compact(a, False) for a in others]
     allx = base + others
-    for i, lec in enumerate(lectures):
-        lec["lesson_id"] = _alias(i)
     resolve = _resolver(allx)
     other_ids = [a["lesson_id"] for a in others]
     names = {_alias(i): f"{a.get('person', '')} – {a.get('title', '')}" for i, a in enumerate(allx)}
-    payload = json.dumps(lectures, ensure_ascii=False)[:90000]
+    payload = _payload(base, others)
     try:
         res, src = chain.ask_json(prompts.SYSTEM,
                                   prompts.COMPARE.format(topic=topic or "the whole lessons", lectures=payload),
@@ -156,4 +174,38 @@ def compare(chain: Chain, base: list[dict[str, Any]], others: list[dict[str, Any
     res["baseline"] = [a["lesson_id"] for a in base]
     res["others"] = other_ids
     res["incomplete"] = [a["lesson_id"] for a in allx if not is_complete(a)]
+    return res
+
+
+def _merge(rows: list[dict[str, Any]], more: list[dict[str, Any]], key: str) -> None:
+    """Adds the points that aren't there yet; one that is there gets the other lecturer's name too."""
+    for r in more:
+        same = next((x for x in rows if cosine(x.get("point", ""), r.get("point", "")) >= SAME_POINT), None)
+        if same is None:
+            rows.append(r)
+        elif r.get(key) and r[key] != same.get(key) and r[key] not in same.setdefault("also", []):
+            same["also"].append(r[key])
+
+
+def compare(chain: Chain, base: list[dict[str, Any]], others: list[dict[str, Any]],
+            topic: str = "") -> dict[str, Any]:
+    """All the lectures together for the overall picture, then each other lecturer alone against the baseline:
+    in one long comparison the models pick a few lecturers and say nothing about the rest."""
+    res = _compare(chain, base, others, topic)
+    if len(others) < 2:
+        return res
+    for o in others:
+        one = _compare(chain, base, [o], topic)
+        _merge(res["missing_from_mine"], one["missing_from_mine"], "from_lesson")
+        who = o.get("person") or o.get("title") or ""
+        new = [{**d, "point": f"{d.get('point', '')} ({who})"} for d in one["explained_differently"]
+               if not any(cosine(d.get("point", ""), x.get("point", "")) >= SAME_POINT for x in res["explained_differently"])]
+        res["explained_differently"] += new
+        have = {(t.get("lesson"), t.get("text")) for t in res["tasks"]["practice"]}
+        if not any(t.get("lesson") == o["lesson_id"] for t in res["tasks"]["practice"]):
+            res["tasks"]["practice"] += [t for t in one["tasks"]["practice"] if (t.get("lesson"), t.get("text")) not in have]
+        if one["source"] in WEAK_MODELS | {"extractive"} and res["source"] != "extractive":
+            res["source"] = one["source"]  # the weakest part decides if it's made again
+    rank = {"high": 0, "medium": 1, "low": 2}
+    res["missing_from_mine"].sort(key=lambda m: rank.get(str(m.get("importance")), 1))
     return res
