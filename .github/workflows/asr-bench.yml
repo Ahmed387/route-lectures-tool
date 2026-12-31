@@ -1,0 +1,27 @@
+# Temporary: public test clips only, no lectures and no secrets.
+name: asr-bench
+on:
+  push:
+    branches: [claude/project-thread-he5qsi]
+    paths: ["bench/**", ".github/workflows/asr-bench.yml"]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - "fw|small"
+          - "fw|large-v3-turbo"
+          - "tc|reomar15/QwenCleo-ASR-transcribe-cpp-GGUF|QwenCleo-ASR-1.7B-Q8_0.gguf"
+          - "tc|myflow-ai/cohere-transcribe-arabic-07-2026-gguf|cohere-transcribe-arabic-07-2026-Q4_K_M.gguf"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg > /dev/null
+      - run: pip install -q faster-whisper transcribe-cpp huggingface_hub requests numpy
+      - run: python bench/asr_bench.py "${{ matrix.model }}" 5

@@ -1,0 +1,90 @@
+"""Temporary: compare free speech-to-text models on public clips, on GitHub's free runner."""
+import json, re, subprocess, sys, time, unicodedata
+import numpy as np, requests
+
+SETS = {
+    "mixed": ("MohamedRashad/arabic-english-code-switching", None, None),
+    "egyptian": ("MightyStudent/Egyptian-ASR-MGB-3", None, None),
+    "msa": ("MohamedRashad/fleurs-ar-eg", None, None),
+    "english": ("google/fleurs", "en_us", "test"),
+}
+API = "https://datasets-server.huggingface.co"
+
+
+def rows(name, n):
+    ds, conf, split = SETS[name]
+    s = requests.get(f"{API}/splits", params={"dataset": ds}, timeout=60).json()
+    opts = [x for x in s.get("splits", []) if (conf is None or x["config"] == conf)]
+    if not opts:
+        raise RuntimeError(str(s)[:200])
+    pick = next((x for x in opts if x["split"] == (split or "test")), opts[-1])
+    r = requests.get(f"{API}/rows", params={"dataset": ds, "config": pick["config"], "split": pick["split"],
+                                            "offset": 20, "length": n}, timeout=120).json()
+    if "rows" not in r:
+        raise RuntimeError(str(r)[:200])
+    print("SET", name, pick["config"], pick["split"], list(r["rows"][0]["row"]), flush=True)
+    out = []
+    for x in r["rows"]:
+        row = x["row"]
+        au = next(v for v in row.values() if isinstance(v, list) and v and isinstance(v[0], dict) and "src" in v[0])
+        ref = next(row[k] for k in ("sentence", "transcription", "text", "transcript", "raw_transcription") if row.get(k))
+        raw = requests.get(au[0]["src"], timeout=120).content
+        pcm = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000", "-f",
+                              "s16le", "-"], input=raw, capture_output=True, check=True).stdout
+        out.append((np.frombuffer(pcm, np.int16).astype(np.float32) / 32768, ref))
+    return out
+
+
+def norm(t):
+    t = unicodedata.normalize("NFKC", t).lower()
+    t = re.sub(r"[\u064b-\u0652\u0670\u0640]", "", t)
+    t = re.sub("[أإآٱ]", "ا", t).replace("ى", "ي").replace("ة", "ه").replace("ؤ", "و").replace("ئ", "ي")
+    return re.sub(r"[^\w\s]|_", " ", t).split()
+
+
+def errs(a, b):
+    d = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        p, d[0] = d[0], i
+        for j, y in enumerate(b, 1):
+            p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (x != y))
+    return d[-1]
+
+
+def engine(name):
+    kind, *a = name.split("|")
+    if kind == "fw":
+        from faster_whisper import WhisperModel
+        m = WhisperModel(a[0], device="cpu", compute_type="int8")
+        return lambda x, lang: " ".join(s.text for s in m.transcribe(x, language=lang, vad_filter=True, beam_size=1)[0])
+    import transcribe_cpp
+    from huggingface_hub import hf_hub_download
+    m = transcribe_cpp.Model(hf_hub_download(a[0], a[1]))
+    ses = m.session()
+    print("CAPS", m.capabilities, flush=True)
+    return lambda x, lang: ses.run(x, language=lang).text
+
+
+eng, n = engine(sys.argv[1]), int(sys.argv[2])
+allpcm = []
+for name in SETS:
+    try:
+        data = rows(name, n)
+    except Exception as e:
+        print("SKIP", name, type(e).__name__, str(e)[:300], flush=True)
+        continue
+    E = W = 0
+    sec = spent = 0.0
+    for i, (x, ref) in enumerate(data):
+        t = time.time()
+        try:
+            hyp = eng(x, "ar")
+        except Exception as e:
+            print("ERR", type(e).__name__, str(e)[:200]); hyp = ""
+        spent += time.time() - t; sec += len(x) / 16000
+        r, h = norm(ref), norm(hyp)
+        E += errs(r, h); W += len(r)
+        if i < 4:
+            print("  REF", ref, "\n  HYP", hyp, flush=True)
+    print("RESULT", json.dumps({"model": sys.argv[1], "set": name, "clips": len(data), "audio_s": round(sec),
+                                "wer": round(100 * E / max(W, 1), 1), "speed_x": round(sec / spent, 2)}), flush=True)
