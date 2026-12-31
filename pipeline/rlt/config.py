@@ -50,13 +50,22 @@ class Config:
     # Provider order, comma separated. "extractive" is the no-AI last resort.
     llm_order: str = field(default_factory=lambda: _env(
         "RLT_LLM_ORDER", "gemini,gemini2,openrouter,cloudflare,groq,mistral,ollama,extractive"))
-    # Transcription order: groq (Whisper large v3 turbo API), local (faster-whisper), sphinx (offline, English only)
-    asr_order: str = field(default_factory=lambda: _env("RLT_ASR_ORDER", "groq,local"))
+    # Transcription order, strongest first (what each one is: transcribe.py)
+    asr_order: str = field(default_factory=lambda: _env(
+        "RLT_ASR_ORDER", "cleo,cohere,groq-large,groq,cloudflare,local"))
 
     # Model names (overridable without code changes)
     gemini_model: str = field(default_factory=lambda: _env("RLT_GEMINI_MODEL", "gemini-2.5-flash"))
     groq_model: str = field(default_factory=lambda: _env("RLT_GROQ_MODEL", "llama-3.3-70b-versatile"))
     groq_asr_model: str = field(default_factory=lambda: _env("RLT_GROQ_ASR_MODEL", "whisper-large-v3-turbo"))
+    groq_asr_large_model: str = field(default_factory=lambda: _env("RLT_GROQ_ASR_LARGE_MODEL", "whisper-large-v3"))
+    cf_asr_model: str = field(default_factory=lambda: _env("RLT_CF_ASR_MODEL", "@cf/openai/whisper-large-v3-turbo"))
+    # Models that run on the runner itself: Hugging Face repo/file@revision
+    cleo_model: str = field(default_factory=lambda: _env(
+        "RLT_CLEO_MODEL", "reomar15/QwenCleo-ASR-transcribe-cpp-GGUF/QwenCleo-ASR-1.7B-Q8_0.gguf"))
+    cohere_asr_model: str = field(default_factory=lambda: _env(
+        "RLT_COHERE_ASR_MODEL",
+        "myflow-ai/cohere-transcribe-arabic-07-2026-gguf/cohere-transcribe-arabic-07-2026-Q5_K_M.gguf"))
     mistral_model: str = field(default_factory=lambda: _env("RLT_MISTRAL_MODEL", "mistral-small-latest"))
     openrouter_model: str = field(default_factory=lambda: _env(
         "RLT_OPENROUTER_MODEL", "z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,openrouter/free"))

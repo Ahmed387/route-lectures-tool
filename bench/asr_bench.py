@@ -69,26 +69,31 @@ def engine(name):
     return lambda x, lang: ses.run(x, language=lang).text
 
 
-eng, n = engine(sys.argv[1]), int(sys.argv[2])
-allpcm = []
-for name in (sys.argv[3:] or SETS):
-    try:
-        data = rows(name, n)
-    except Exception as e:
-        print("SKIP", name, type(e).__name__, str(e)[:300], flush=True)
-        continue
-    E = W = 0
-    sec = spent = 0.0
-    for i, (x, ref) in enumerate(data):
-        t = time.time()
+def main():
+    eng, n = engine(sys.argv[1]), int(sys.argv[2])
+    allpcm = []
+    for name in (sys.argv[3:] or SETS):
         try:
-            hyp = eng(x, "ar")  # lectures are always sent as Arabic, English parts included
+            data = rows(name, n)
         except Exception as e:
-            print("ERR", type(e).__name__, str(e)[:200]); hyp = ""
-        spent += time.time() - t; sec += len(x) / 16000
-        r, h = norm(ref), norm(hyp)
-        E += errs(r, h); W += len(r)
-        if i < 4:
-            print("  REF", ref, "\n  HYP", hyp, flush=True)
-    print("RESULT", json.dumps({"model": sys.argv[1], "set": name, "clips": len(data), "audio_s": round(sec),
-                                "wer": round(100 * E / max(W, 1), 1), "speed_x": round(sec / spent, 2)}), flush=True)
+            print("SKIP", name, type(e).__name__, str(e)[:300], flush=True)
+            continue
+        E = W = 0
+        sec = spent = 0.0
+        for i, (x, ref) in enumerate(data):
+            t = time.time()
+            try:
+                hyp = eng(x, "ar")  # lectures are always sent as Arabic, English parts included
+            except Exception as e:
+                print("ERR", type(e).__name__, str(e)[:200]); hyp = ""
+            spent += time.time() - t; sec += len(x) / 16000
+            r, h = norm(ref), norm(hyp)
+            E += errs(r, h); W += len(r)
+            if i < 4:
+                print("  REF", ref, "\n  HYP", hyp, flush=True)
+        print("RESULT", json.dumps({"model": sys.argv[1], "set": name, "clips": len(data), "audio_s": round(sec),
+                                    "wer": round(100 * E / max(W, 1), 1), "speed_x": round(sec / spent, 2)}), flush=True)
+
+
+if __name__ == "__main__":
+    main()
