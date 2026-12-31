@@ -6,7 +6,7 @@ SETS = {
     "mixed": ("MohamedRashad/arabic-english-code-switching", None, None),
     "egyptian": ("MightyStudent/Egyptian-ASR-MGB-3", None, None),
     "msa": ("MohamedRashad/fleurs-ar-eg", None, None),
-    "english": ("google/fleurs", "en_us", "test"),
+    "english": ("hf-internal-testing/librispeech_asr_dummy", None, "validation"),
 }
 API = "https://datasets-server.huggingface.co"
 
@@ -59,7 +59,10 @@ def engine(name):
         return lambda x, lang: " ".join(s.text for s in m.transcribe(x, language=lang, vad_filter=True, beam_size=1)[0])
     import transcribe_cpp
     from huggingface_hub import hf_hub_download
-    m = transcribe_cpp.Model(hf_hub_download(a[0], a[1]))
+    from huggingface_hub import list_repo_files
+    files = [f for f in list_repo_files(a[0]) if f.endswith(".gguf")]
+    print("FILES", files, flush=True)
+    m = transcribe_cpp.Model(hf_hub_download(a[0], next(f for f in files if a[1] in f)))
     ses = m.session()
     print("CAPS", m.capabilities, flush=True)
     return lambda x, lang: ses.run(x, language=lang).text
@@ -78,7 +81,7 @@ for name in SETS:
     for i, (x, ref) in enumerate(data):
         t = time.time()
         try:
-            hyp = eng(x, "ar")
+            hyp = eng(x, "ar")  # lectures are always sent as Arabic, English parts included
         except Exception as e:
             print("ERR", type(e).__name__, str(e)[:200]); hyp = ""
         spent += time.time() - t; sec += len(x) / 16000
