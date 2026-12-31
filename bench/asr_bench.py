@@ -37,8 +37,17 @@ def rows(name, n):
     if not opts:
         raise RuntimeError(str(s)[:200])
     pick = next((x for x in opts if x["split"] == (split or "test")), opts[-1])
-    r = requests.get(f"{API}/rows", params={"dataset": ds, "config": pick["config"], "split": pick["split"],
-                                            "offset": 20, "length": n}, timeout=120).json()
+    q = {"dataset": ds, "config": pick["config"], "split": pick["split"], "offset": 20, "length": n}
+    if name == "perle":
+        seen = {}
+        for off in range(0, 1200, 100):
+            for x in requests.get(f"{API}/rows", params={**q, "offset": off, "length": 100}, timeout=120).json().get("rows", []):
+                seen.setdefault(x["row"]["language_pair"], []).append(x)
+        print("PAIRS", {k: len(v) for k, v in seen.items()}, flush=True)
+        r = {"rows": next(v for k, v in sorted(seen.items(), key=lambda kv: "egypt" not in kv[0].lower())
+                          if "egypt" in k.lower() or "arab" in k.lower())[:n]}
+    else:
+        r = requests.get(f"{API}/rows", params=q, timeout=120).json()
     if "rows" not in r:
         raise RuntimeError(str(r)[:200])
     print("SET", name, pick["config"], pick["split"], list(r["rows"][0]["row"]), flush=True)

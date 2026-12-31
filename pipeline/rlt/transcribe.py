@@ -118,25 +118,28 @@ def _pcm(path: str):
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+MAX_PIECE = 28  # seconds: the CPU models lose words in very short pieces and slow down in long ones
+MAX_SILENCE = 4  # seconds of silence kept inside a piece; longer ones are skipped
+
+
 def _speech_pieces(audio) -> list[tuple[int, int]]:
-    """Where people talk, as (start, end) samples: silence is skipped and pieces end at pauses.
+    """Where people talk, as (start, end) samples: pieces end at pauses, and long silences are skipped.
 
     The CPU models give no times of their own, so a piece's place in the lecture is its text's time.
     """
     from faster_whisper.vad import VadOptions, get_speech_timestamps
-    spans = get_speech_timestamps(audio, VadOptions(max_speech_duration_s=MAX_PIECE, min_silence_duration_ms=500,
-                                                    speech_pad_ms=200))
+    spans = get_speech_timestamps(audio, VadOptions(threshold=0.35, max_speech_duration_s=MAX_PIECE,
+                                                    min_silence_duration_ms=400, speech_pad_ms=200))
     out: list[tuple[int, int]] = []
     for sp in spans:
         a, b = int(sp["start"]), int(sp["end"])
-        if out and a - out[-1][1] < 16000 and b - out[-1][0] <= MAX_PIECE * 16000:
+        if out and a - out[-1][1] < MAX_SILENCE * 16000 and b - out[-1][0] <= MAX_PIECE * 16000:
             out[-1] = (out[-1][0], b)
         else:
             out.append((a, b))
     return out
 
 
-MAX_PIECE = 20  # seconds
 _GGUF: dict[str, object] = {}
 
 
