@@ -14,15 +14,15 @@ def mp3(pcm, path):
     return AudioChunk(0, 0.0, len(pcm) / 16000, path)
 
 
-data = rows("mixed", 40)
+data = rows("perle", 40)
 gap = np.zeros(16000, np.float32)
 long = mp3(np.concatenate([p for x, _ in data for p in (x, gap)]), "/tmp/long.mp3")
 short = mp3(data[1][0], "/tmp/short.mp3")
-for order, ch, ref in [(o, long, " ".join(r for _, r in data)) for o in ("cohere", "cleo")]:
+for order, ch, ref in [(o, long, " ".join(r for _, r in data)) for o in ("cohere",)]:
     cfg = Config(); cfg.asr_order = order; cfg.asr_wait_total = 0
     t = time.time(); tr = T.transcribe(cfg, [ch]); dt = time.time() - t
     hyp = " ".join(s.text for s in tr.segments); r = norm(ref)
     print("CHAIN", order, tr.engines, "segments", len(tr.segments), "wer", round(100 * errs(r, norm(hyp)) / len(r), 1),
           "speed", round(ch.end / dt, 2), "audio", round(ch.end), "ram_gb", round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 1), flush=True)
-    for s in tr.segments[:3]:
+    for s in tr.segments[:6]:
         print("  ", round(s.start), round(s.end), s.text, flush=True)

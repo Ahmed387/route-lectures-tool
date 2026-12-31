@@ -118,8 +118,8 @@ def _pcm(path: str):
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-MAX_PIECE = 28  # seconds: the CPU models lose words in very short pieces and slow down in long ones
-MAX_SILENCE = 4  # seconds of silence kept inside a piece; longer ones are skipped
+MAX_PIECE = 20  # seconds: short enough to find the place in the video, long enough for the models to hear context
+MAX_SILENCE = 2  # seconds of silence kept inside a piece; longer ones are skipped
 
 
 def _speech_pieces(audio) -> list[tuple[int, int]]:
