@@ -14,8 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         model: ["fw|small", "fw|large-v3-turbo", "fw|large-v3", "tc|reomar15/QwenCleo-ASR-transcribe-cpp-GGUF|Q8_0", "tc|myflow-ai/cohere-transcribe-arabic-07-2026-gguf|Q5_K_M"]
-        set: [perle]
-        include: [{model: chain, set: chain}]
+        set: [mixed, perle]
+        include:
+          - {model: "fw|large-v3-turbo", set: egyptian}
+          - {model: "fw|large-v3-turbo", set: msa}
+          - {model: "fw|large-v3-turbo", set: english}
+          - {model: "fw|large-v3", set: egyptian}
+          - {model: "fw|large-v3", set: msa}
+          - {model: "fw|large-v3", set: english}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

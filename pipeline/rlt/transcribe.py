@@ -1,7 +1,7 @@
 """Speech to text with timestamps, trying several free engines, strongest first.
 
-cleo       : QwenCleo-ASR on the runner's CPU: Egyptian Arabic mixed with English. No key, no limit.
 cohere     : Cohere Transcribe Arabic on the runner's CPU. No key, no limit.
+cleo       : QwenCleo-ASR on the runner's CPU: Egyptian Arabic mixed with English. No key, no limit.
 groq-large : Whisper large-v3 through Groq's free API
 groq       : Whisper large-v3-turbo through Groq's free API (its own limit, apart from groq-large)
 cloudflare : Whisper large-v3-turbo through Cloudflare's free daily allowance (shared with the AI analysis)

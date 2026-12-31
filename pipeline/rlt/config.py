@@ -52,7 +52,7 @@ class Config:
         "RLT_LLM_ORDER", "gemini,gemini2,openrouter,cloudflare,groq,mistral,ollama,extractive"))
     # Transcription order, strongest first (what each one is: transcribe.py)
     asr_order: str = field(default_factory=lambda: _env(
-        "RLT_ASR_ORDER", "cleo,cohere,groq-large,groq,cloudflare,local"))
+        "RLT_ASR_ORDER", "cohere,cleo,groq-large,groq,cloudflare,local"))
 
     # Model names (overridable without code changes)
     gemini_model: str = field(default_factory=lambda: _env("RLT_GEMINI_MODEL", "gemini-2.5-flash"))
@@ -62,10 +62,12 @@ class Config:
     cf_asr_model: str = field(default_factory=lambda: _env("RLT_CF_ASR_MODEL", "@cf/openai/whisper-large-v3-turbo"))
     # Models that run on the runner itself: Hugging Face repo/file@revision
     cleo_model: str = field(default_factory=lambda: _env(
-        "RLT_CLEO_MODEL", "reomar15/QwenCleo-ASR-transcribe-cpp-GGUF/QwenCleo-ASR-1.7B-Q8_0.gguf"))
+        "RLT_CLEO_MODEL", "reomar15/QwenCleo-ASR-transcribe-cpp-GGUF/QwenCleo-ASR-1.7B-Q8_0.gguf"
+        "@08c66976a0496e1e3f1a88965eea123631e634fa"))
     cohere_asr_model: str = field(default_factory=lambda: _env(
         "RLT_COHERE_ASR_MODEL",
-        "myflow-ai/cohere-transcribe-arabic-07-2026-gguf/cohere-transcribe-arabic-07-2026-Q5_K_M.gguf"))
+        "myflow-ai/cohere-transcribe-arabic-07-2026-gguf/cohere-transcribe-arabic-07-2026-Q5_K_M.gguf"
+        "@f2734f312aa6a94ddeafeeb0aa950cb814da2389"))
     mistral_model: str = field(default_factory=lambda: _env("RLT_MISTRAL_MODEL", "mistral-small-latest"))
     openrouter_model: str = field(default_factory=lambda: _env(
         "RLT_OPENROUTER_MODEL", "z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,openrouter/free"))

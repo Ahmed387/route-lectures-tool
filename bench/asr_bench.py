@@ -67,7 +67,9 @@ def norm(t):
     t = unicodedata.normalize("NFKC", t).lower()
     t = re.sub(r"[\u064b-\u0652\u0670\u0640]", "", t)
     t = re.sub("[أإآٱ]", "ا", t).replace("ى", "ي").replace("ة", "ه").replace("ؤ", "و").replace("ئ", "ي")
-    return re.sub(r"[^\w\s]|_", " ", t).split()
+    t = re.sub(r"[^\w\s]|_", " ", t)
+    t = re.sub(r"(?<=[\u0600-\u06ff])(?=[a-z])|(?<=[a-z])(?=[\u0600-\u06ff])", " ", t)  # "الtask" = "ال task"
+    return re.sub(r"(?<!\S)ال(?!\S)", " ", t).split()
 
 
 def errs(a, b):

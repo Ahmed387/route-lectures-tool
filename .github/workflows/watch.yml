@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
-          key: asr-cleo-q8-${{ vars.RLT_WHISPER_MODEL || 'small' }}
+          key: asr-cohere-q5-${{ vars.RLT_WHISPER_MODEL || 'small' }}
 
       - name: Run job
         working-directory: pipeline
