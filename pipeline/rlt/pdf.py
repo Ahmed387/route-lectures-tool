@@ -12,7 +12,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Flowable, Image as RLImage, PageBreak, SimpleDocTemplate, Spacer
 
-from .brief import label, mins, role_name
+from .brief import label, mins, pending_note, role_name
 from .quality import problems
 from .parts import at, blocks, videos_list
 from .util import fmt_ts, parse_ts
@@ -232,6 +232,8 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
                     P("قصاده: " + "، ".join(lab(x) for x in c.get("others", [])))]
     if c.get("source") == "extractive":
         s.append(P("تنبيه: المقارنة دي اتعملت من غير ذكاء اصطناعي، فهي تقريبية.", color=(0.7, 0.3, 0)))
+    if pending_note(c):
+        s.append(P("تنبيه: " + pending_note(c), color=(0.7, 0.3, 0)))
     if not c.get("same_track", True):
         s += [Spacer(1, 4), H2("مسارات مختلفة (كل مسار لوحده)")]
         for t in c.get("tracks", []):
@@ -239,8 +241,10 @@ def compare_pdf(c: dict[str, Any], lessons: dict[str, dict[str, Any]], path: str
                        (f" — {t['summary']}" if t.get("summary") else "")))
     s += [Spacer(1, 4), H2("اللي محاضرك مقالوش والباقيين قالوه")]
     for m in c.get("missing_from_mine", []) or [
-            {"point": "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") else "مفيش حاجة مهمة ناقصة", "from_lesson": ""}]:
+            {"point": "ملقتش حاجة ناقصة في اللي اتحلل" if c.get("incomplete") or c.get("pending") else "مفيش حاجة مهمة ناقصة", "from_lesson": ""}]:
         extra = f" — {lab(m['from_lesson'])}، {mins(m.get('start', '0'), m.get('end', '0'), lessons.get(m['from_lesson']))}" if m.get("from_lesson") else ""
+        if m.get("also"):
+            extra += "، وقالها كمان: " + "، ".join(lab(x) for x in m["also"])
         s.append(B(f"{m.get('point')}{extra}"))
     for key, title in (("only_in_mine", "محاضرك شرحه وهما لأ"),):
         if c.get(key):

@@ -1,4 +1,6 @@
 """Honest results: nothing missing is hidden, and an incomplete analysis is never called complete."""
+import copy
+
 from rlt import brief, compare, report
 from rlt.analyze import analyze_lesson
 from rlt.quality import is_complete, problems
@@ -15,7 +17,7 @@ class AI:
 
     def ask_json(self, system, prompt, images=None, validate=None):
         self.prompt = prompt
-        return self.reply(prompt) if callable(self.reply) else self.reply, self.name
+        return self.reply(prompt) if callable(self.reply) else copy.deepcopy(self.reply), self.name
 
 
 def lesson(lid, person, **kw):
