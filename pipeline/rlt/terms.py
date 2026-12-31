@@ -47,7 +47,7 @@ GLOSSARY: dict[str, str] = {
                    "power curie|power cory|power qwerty",
     "Power Pivot": "باور بيفوت|باور بايفوت|power bivot",
     "DAX": "داكس|دي اي اكس|dacs|daks",
-    "Dashboard": "داشبورد|داش بورد|dash board",
+    "Dashboard": "داشبورد|داش بورد|دااشبورد|داشبورت|دياشبورد|دايشبورد|داشبور|dash board",
     "Dashboards": "داشبوردز|داش بوردز",
     "Data Model": "داتا موديل|داتا مودل",
     "Data Modeling": "داتا موديلنج|داتا موديلينج|داتا مودلنج",
@@ -98,11 +98,34 @@ GLOSSARY: dict[str, str] = {
     "Customers": "كستمرز|كاستمرز|كاستومرز",
     "Quantity": "كوانتيتي|كوانتتي",
     "Category": "كاتيجوري|كاتجوري",
+    "Product": "برودكت|برودوكت|بروضكت",
+    "Products": "برودكتس|برودكتز",
+    "Profit": "بروفيت|بروفت",
+    "Average": "افريج|افيريج|افرج|افرييج",
+    "Unique": "يونيك",
+    "Equal": "اكوال|ايكول|ايكوال",
+    "Minimum": "منموم|مينيمم|مينيموم",
+    "Maximum": "ماكسيمم|ماكسيموم",
+    "Blank": "بلنك|بلانك",
+    "Name Box": "نيم بوكس|نيمبوكس",
+    "Columns": "كولمز|كولومز",
+    "Merge": "ميرج",
+    "Error": "ايرور",
+    "Sequence": "سيكونس|سيكوينس",
+    "Control": "كنترول|كونترول|كنترو",
+    "Version": "فيرجن|فرجن|فيرجين",
+    "Database": "ديتابيز|داتابيز|ديتا بيز|داتا بيز",
+    "Analyst": "اناليست",
+    "Analytics": "اناليتكس|اناليتيكس",
+    "Technical": "تيكنيكل|تكنيكل|تكنيكال|تيكنيكال",
+    "Decision": "ديسيجن|ديزيجن|ديسيشن",
+    "Management": "مانجمنت|مانيجمنت",
+    "Marketing": "ماركتينج|ماركتنج",
     "Header": "هيدر",
     "Headers": "هيدرز",
-    "Function": "فانكشن|فنكشن",
-    "Functions": "فانكشنز|فنكشنز",
-    "Formula": "فورميولا|فورمولا",
+    "Function": "فانكشن|فنكشن|فونكشن",
+    "Functions": "فانكشنز|فنكشنز|فونكشنز",
+    "Formula": "فورميولا|فورمولا|فورميله|فورملا",
     "Requirements": "ريكويرمنتس|ريكوايرمنتس|ريكوايرمنت",
     "Stakeholders": "ستيك هولدرز|ستيكهولدرز",
     "Stakeholder": "ستيك هولدر|ستيكهولدر",
@@ -178,7 +201,7 @@ def _screen_words(screen: list[tuple[float, str]], a: float, b: float) -> tuple[
 
 
 # Letters no English word is written with, and the shapes of Egyptian verbs and joined pronouns
-_NOT_LOAN = re.compile("[عغحخءصضظثذ]|^[يتن]|^ب[يتن]|(ني|وه|ها|هم|كم|كو|وا|نا)$")
+_NOT_LOAN = re.compile("[عغحخءصضظثذ]|^[يتن]|^ب[يتن]|(ني|وه|ها|هم|كم|كو|وا|نا|ات)$|^[بول][بو]|^و")
 
 
 def _by_sound(word: str, screen: dict[str, str]) -> str:
@@ -223,7 +246,7 @@ def fix_text(text: str, screen_text: str = "", screen: dict[str, str] | None = N
                     term = t
                 if not term and n == 1 and re.match("[a-z]", rest):
                     term = _by_letters(rest, screen)
-                elif not term and n == 1 and len(pre) != 1:  # ب and ل in front are mostly a verb or a plain word
+                elif not term and n == 1:
                     term = _by_sound(rest, screen)
                 if term:
                     hit = (n, pre, term)
@@ -235,6 +258,9 @@ def fix_text(text: str, screen_text: str = "", screen: dict[str, str] | None = N
             continue
         n, pre, term = hit
         a, b = words[i][0], words[i + n - 1][1]
+        if text[a:b].lower() == term.lower() and term == term.capitalize():
+            i += n  # already right, an ordinary word that needs no capital letter
+            continue
         new = f"{pre} {term}" if pre else term
         if a and re.match("[A-Za-z]", new) and re.match("[\u0621-\u064A]", text[a - 1]):
             new = " " + new

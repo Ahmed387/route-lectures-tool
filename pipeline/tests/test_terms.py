@@ -13,6 +13,7 @@ from rlt.terms import fix_text, fix_transcript
     ("دالة الفي لوك اب", "دالة ال VLOOKUP"),
     ("نفتح باور بي آي ونكتب داكس", "نفتح Power BI ونكتب DAX"),
     ("اكتب sum if هنا", "اكتب SUMIF هنا"),
+    ("نجيب الأفريج والمنموم وبروفيت", "نجيب ال Average وال Minimum و Profit"),
 ])
 def test_known_spellings(said, want):
     assert fix_text(said)[0] == want
@@ -21,7 +22,7 @@ def test_known_spellings(said, want):
 @pytest.mark.parametrize("said", [
     "القطر بيفوت الساعة خمسة", "يا أستاذ بتزعقي ليه", "الناس بيكلموني كتير", "احنا بنعاني من الواسطة",
     "ده تابلو جميل", "ال major بتاعي computer science", "we look up the value if error", "خد بالك من الباندا",
-    "بيفوت، تيبل", "",
+    "بيفوت، تيبل", "", "count the unique value",
 ])
 def test_ordinary_speech_stays(said):
     assert fix_text(said) == (said, [])
