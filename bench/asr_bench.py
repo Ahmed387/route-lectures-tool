@@ -5,13 +5,32 @@ import numpy as np, requests
 SETS = {
     "mixed": ("MohamedRashad/arabic-english-code-switching", None, None),
     "egyptian": ("MightyStudent/Egyptian-ASR-MGB-3", None, None),
+    "perle": ("Perle-ai/ASR_Code_Switch", None, None),
     "msa": ("MohamedRashad/fleurs-ar-eg", None, None),
     "english": ("hf-internal-testing/librispeech_asr_dummy", None, "validation"),
 }
 API = "https://datasets-server.huggingface.co"
 
 
+def spoken(n):
+    """MasriSwitch-Bench has text only, so nobody trained on this audio: read it with Egyptian voices."""
+    import asyncio, edge_tts
+    r = requests.get(f"{API}/rows", params={"dataset": "Tarek737/MasriSwitch-Bench", "config": "default",
+                                            "split": "test", "offset": 0, "length": 100}, timeout=120).json()["rows"]
+    pick = [x["row"] for x in r if re.search("[a-zA-Z]{3}", x["row"]["text"])][:n]
+    out = []
+    for i, row in enumerate(pick):
+        f = f"/tmp/tts{i}.mp3"
+        asyncio.run(edge_tts.Communicate(row["text"], ["ar-EG-SalmaNeural", "ar-EG-ShakirNeural"][i % 2]).save(f))
+        pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                             capture_output=True, check=True).stdout
+        out.append((np.frombuffer(pcm, np.int16).astype(np.float32) / 32768, row["text"]))
+    return out
+
+
 def rows(name, n):
+    if name == "spoken":
+        return spoken(n)
     ds, conf, split = SETS[name]
     s = requests.get(f"{API}/splits", params={"dataset": ds}, timeout=60).json()
     opts = [x for x in s.get("splits", []) if (conf is None or x["config"] == conf)]

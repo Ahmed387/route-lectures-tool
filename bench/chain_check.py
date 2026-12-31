@@ -14,12 +14,11 @@ def mp3(pcm, path):
     return AudioChunk(0, 0.0, len(pcm) / 16000, path)
 
 
-data = rows("mixed", 80)
+data = rows("mixed", 40)
 gap = np.zeros(16000, np.float32)
 long = mp3(np.concatenate([p for x, _ in data for p in (x, gap)]), "/tmp/long.mp3")
 short = mp3(data[1][0], "/tmp/short.mp3")
-for order, ch, ref in [("cleo", long, " ".join(r for _, r in data)), ("groq-large", short, data[1][1]),
-                       ("groq", short, data[1][1]), ("cloudflare", short, data[1][1])]:
+for order, ch, ref in [("cohere", long, " ".join(r for _, r in data))]:
     cfg = Config(); cfg.asr_order = order; cfg.asr_wait_total = 0
     t = time.time(); tr = T.transcribe(cfg, [ch]); dt = time.time() - t
     hyp = " ".join(s.text for s in tr.segments); r = norm(ref)
