@@ -91,10 +91,24 @@ GLOSSARY: dict[str, str] = {
     "KPI": "كي بي اي|كى بى اى|كيه بي اي",
     "KPIs": "كي بي ايز|كي بي ايس",
     "ETL": "اي تي ال",
+    # Column names and words of every example sheet
+    "Revenue": "ريفينيو|ريفنيو|ريفينو",
+    "Customer": "كستمر|كاستمر|كاستومر|كوستمر",
+    "Customers": "كستمرز|كاستمرز|كاستومرز",
+    "Quantity": "كوانتيتي|كوانتتي",
+    "Category": "كاتيجوري|كاتجوري",
+    "Header": "هيدر",
+    "Headers": "هيدرز",
+    "Function": "فانكشن|فنكشن",
+    "Functions": "فانكشنز|فنكشنز",
+    "Formula": "فورميولا|فورمولا",
+    "Requirements": "ريكويرمنتس|ريكوايرمنتس|ريكوايرمنت",
+    "Stakeholders": "ستيك هولدرز|ستيكهولدرز",
+    "Stakeholder": "ستيك هولدر|ستيكهولدر",
 }
 # Spellings that are also normal words: only when the term itself is on the screen around that time.
 ON_SCREEN_ONLY: dict[str, str] = {
-    "Measure": "ميجر|ميجور|ميچر|major",
+    "Measure": "ميجر|ميچر",
     "Measures": "ميجرز",
     "Tableau": "تابلو|تابلوه|tableaux|table oh",
     "Pandas": "باندا|pandas|panda",
@@ -162,12 +176,17 @@ def _screen_words(screen: list[tuple[float, str]], a: float, b: float) -> tuple[
     return " " + " ".join(normalize(" ".join(near)).split()) + " ", words
 
 
+# Letters no English word is written with, and the shapes of Egyptian verbs and joined pronouns
+_NOT_LOAN = re.compile("[عغحخءصضظثذ]|^[يتن]|^ب[يتن]|(ني|وه|ها|هم|كم|كو|وا|نا)$")
+
+
 def _by_sound(word: str, screen: dict[str, str]) -> str:
     """The English word an unusual Arabic-letters word stands for, if exactly one on the screen sounds like it."""
-    if len(word) < 4 or _common(word, "ar") >= 2.0:
-        return ""
     s = _sound(word)
-    hits = {n for w, n in screen.items() if len(s) >= 3 and _sound(w) == s and _common(w, "en") >= 3}
+    if len(s) < 4 or _NOT_LOAN.search(word) or _common(word, "ar") >= 2.0:
+        return ""
+    hits = {n for w, n in screen.items() if _sound(w) == s and _common(w, "en") >= 3
+            and (w[0] in "aeiou") == (word[0] == "ا")}
     return hits.pop() if len(hits) == 1 else ""
 
 
@@ -201,8 +220,10 @@ def fix_text(text: str, screen_text: str = "", screen: dict[str, str] | None = N
                 term = _SURE.get(rest)
                 if not term and (t := _SCREEN.get(rest)) and f" {normalize(t)} " in screen_text:
                     term = t
-                if not term and n == 1:
-                    term = (_by_letters if re.match("[a-z]", rest) else _by_sound)(rest, screen)
+                if not term and n == 1 and re.match("[a-z]", rest):
+                    term = _by_letters(rest, screen)
+                elif not term and n == 1 and len(pre) != 1:  # ب and ل in front are mostly a verb or a plain word
+                    term = _by_sound(rest, screen)
                 if term:
                     hit = (n, pre, term)
                     break
