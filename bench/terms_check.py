@@ -1,5 +1,5 @@
 """Temporary: correct sentences from public sets go through the term fixer; almost nothing should change."""
-import sys, collections, requests
+import time, sys, collections, requests
 sys.path.insert(0, "pipeline")
 from rlt.terms import fix_text, _screen_words, GLOSSARY
 API = "https://datasets-server.huggingface.co/rows"
@@ -13,7 +13,12 @@ for ds, col, n in [("Tarek737/MasriSwitch-Bench", "text", 1200), ("Perle-ai/ASR_
     split = "test" if col in ("text", "transcription") else "train"
     tot = bad = wc = 0; c = collections.Counter()
     for off in range(0, n, 100):
-        r = requests.get(API, params={"dataset": ds, "config": "default", "split": split, "offset": off, "length": 100}, timeout=120).json()
+        r = {}
+        for k in range(5):
+            try:
+                r = requests.get(API, params={"dataset": ds, "config": "default", "split": split, "offset": off, "length": 100}, timeout=120).json(); break
+            except Exception:
+                time.sleep(3 * k + 2)
         for x in r.get("rows", []):
             row = x["row"]
             if "language_pair" in row and "Egypt" not in row["language_pair"]:

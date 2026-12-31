@@ -19,6 +19,7 @@ from .llm import Chain
 from .parts import lesson_videos, same_videos, signature
 from .quality import is_complete, problems
 from .telegram import Telegram, esc
+from .terms import fix_transcript
 from .transcribe import transcribe
 from .util import log
 
@@ -50,11 +51,14 @@ def process_media(cfg: Config, chain: Chain, lesson: dict[str, Any], videos: lis
     total = parts[-1]["end"]
     tr = transcribe(cfg, chunks)
     frames = vision.dedupe(vision.ocr_frames(frames))
+    term_fixes = fix_transcript(tr.segments, [(f.t, f.ocr) for f in frames])
+    log(f"terms: {len(term_fixes)} corrected")
     docs_text = "\n".join(t for t in (any_text(p) for p in doc_paths) if t)
     a = analyze_lesson(chain, lesson, tr, frames, docs_text, total, cfg.chunk_seconds, cfg.images_per_chunk,
                        [(p["start"], p["end"]) for p in parts])
     if len(parts) > 1:
         a["parts"] = parts
+    a["term_fixes"] = term_fixes[:300]
     a["asr_engines"] = sorted(set(tr.engines))
     shots = [{"t": f.t, "path": f.path} for f in frames]
     return a, shots

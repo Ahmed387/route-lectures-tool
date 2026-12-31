@@ -198,7 +198,7 @@ def _by_letters(word: str, screen: dict[str, str]) -> str:
     options = {**{t.lower(): t for t in GLOSSARY if " " not in t and len(t) >= 6}, **screen}
     best = max(((SequenceMatcher(None, w, o).ratio(), n) for o, n in options.items()
                 if len(o) >= 5 and o[0] == w[0] and o.rstrip("s") != w.rstrip("s")), default=(0, ""))
-    return best[1] if best[0] >= 0.83 else ""
+    return best[1] if best[0] >= 0.85 else ""
 
 
 def fix_text(text: str, screen_text: str = "", screen: dict[str, str] | None = None) -> tuple[str, list[tuple[str, str]]]:
