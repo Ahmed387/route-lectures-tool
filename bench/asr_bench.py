@@ -59,7 +59,8 @@ def engine(name):
         return lambda x, lang: " ".join(s.text for s in m.transcribe(x, language=lang, vad_filter=True, beam_size=1)[0])
     import transcribe_cpp
     from huggingface_hub import hf_hub_download
-    from huggingface_hub import list_repo_files
+    from huggingface_hub import list_repo_files, repo_info
+    print("SHA", repo_info(a[0]).sha)
     files = [f for f in list_repo_files(a[0]) if f.endswith(".gguf")]
     print("FILES", files, flush=True)
     m = transcribe_cpp.Model(hf_hub_download(a[0], next(f for f in files if a[1] in f)))
@@ -70,7 +71,7 @@ def engine(name):
 
 eng, n = engine(sys.argv[1]), int(sys.argv[2])
 allpcm = []
-for name in SETS:
+for name in (sys.argv[3:] or SETS):
     try:
         data = rows(name, n)
     except Exception as e:
