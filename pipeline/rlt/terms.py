@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from .textutil import normalize
+from .util import log
 
 # term -> spellings that can only mean this term (Arabic ones as textutil.normalize writes them)
 GLOSSARY: dict[str, str] = {
@@ -246,9 +247,13 @@ def fix_text(text: str, screen_text: str = "", screen: dict[str, str] | None = N
 
 def fix_transcript(segments: list, screen: list[tuple[float, str]]) -> list[dict]:
     """Correct the segments in place; returns what changed, as {"t", "from", "to"}."""
-    changed = []
+    changed: list[dict] = []
     for s in segments:
-        text, words = _screen_words(screen, s.start, s.end)
-        s.text, fixes = fix_text(s.text, text, words)
+        try:
+            text, words = _screen_words(screen, s.start, s.end)
+            s.text, fixes = fix_text(s.text, text, words)
+        except Exception as e:  # noqa: BLE001  (a helper step: the lecture goes on with the words as heard)
+            log(f"terms: skipped ({type(e).__name__})")
+            break
         changed += [{"t": round(s.start), "from": a, "to": b} for a, b in fixes]
     return changed

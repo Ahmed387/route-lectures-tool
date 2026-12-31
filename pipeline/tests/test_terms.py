@@ -40,3 +40,13 @@ def test_words_on_the_screen_help_only_around_their_minute():
     assert segs[1].text == "نعمل ميجر جديد"
     assert segs[2].text == "في ال Inventory"
     assert [f["t"] for f in fixes] == [100, 100, 110] and fixes[0] == {"t": 100, "from": "ميجر", "to": "Measure"}
+
+
+def test_an_error_keeps_the_words_as_heard(monkeypatch):
+    from rlt import terms
+
+    def boom(*a):
+        raise RuntimeError("x")
+    monkeypatch.setattr(terms, "fix_text", boom)
+    seg = types.SimpleNamespace(start=1, end=2, text="بيفوت تيبل")
+    assert terms.fix_transcript([seg], []) == [] and seg.text == "بيفوت تيبل"
