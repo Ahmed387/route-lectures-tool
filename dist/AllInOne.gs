@@ -440,9 +440,24 @@ function readFolder_(files, depth, group) {
   return out;
 }
 
+/** "Why Excel 1", "Questions 2", "Auto fill 3": the order is the number at the end of the name.
+ *  Only when every video of one folder ends with its own number and none starts with one; else null. */
+function lastNumbers_(videos) {
+  const seen = {};
+  const out = videos.map(function (v) {
+    const m = v.key.indexOf('/') < 0 && /^\D.*?(\d+)\s*$/.exec(v.name.trim().replace(/\.[^.]+$/, ''));
+    if (!m || (seen[+m[1]] && seen[+m[1]] !== v.md5Checksum)) return null;
+    seen[+m[1]] = v.md5Checksum || v.id;
+    return partKey_(m[1]);
+  });
+  return out.length > 1 && out.every(Boolean) ? out : null;
+}
+
 /** The videos of one lesson in watching order; the same file uploaded twice counts once. */
 function lessonVideos_(videos) {
   const seen = {};
+  const last = lastNumbers_(videos);
+  if (last) videos = videos.map(function (v, i) { return Object.assign({}, v, { key: last[i] }); });
   return videos.slice().sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; })
     .filter(function (v) {
       if (!v.md5Checksum) return true;

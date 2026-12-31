@@ -518,6 +518,17 @@ test('GitHub being unreachable does not stop the lesson scan', () => {
   assert(state(W).last_scan);
 });
 
+test('videos numbered at the end of their names are in that order', () => {
+  const W = world();
+  const names = list => W.ctx.lessonVideos_(list.map(n => ({ name: n, id: n, key: W.ctx.partKey_(n) }))).map(v => v.name);
+  assert.deepEqual([...names(['Auto fill 3.mp4', 'Questions 2.mp4', 'Why Excel 1.mp4'])], ['Why Excel 1.mp4', 'Questions 2.mp4', 'Auto fill 3.mp4']);
+  assert.deepEqual([...names(['b 10.mp4', 'c 9.mp4'])], ['c 9.mp4', 'b 10.mp4']);
+  // Not numbered that way: as before.
+  assert.deepEqual([...names(['2 - Intro 1.mp4', '1 - Tables 2.mp4'])], ['1 - Tables 2.mp4', '2 - Intro 1.mp4']);
+  assert.deepEqual([...names(['b 1.mp4', 'a.mp4'])], ['a.mp4', 'b 1.mp4']);
+  assert.deepEqual([...names(['b 1.mp4', 'a 1.mp4'])], ['a 1.mp4', 'b 1.mp4']);
+});
+
 test('dist/AllInOne.gs (the file he pastes) is up to date with the sources', () => {
   const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
   const bundle = fs.readFileSync(path.join(dir, '..', 'dist', 'AllInOne.gs'), 'utf8');
