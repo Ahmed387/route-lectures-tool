@@ -131,7 +131,8 @@ def _pc_sync(st, base, tmp_path, man, ib):
     assert (lessons / "Lookups.mp4").read_bytes()[:8] == st.files[ib["files"][0]["id"]]["data"][:8]
     assert (lessons / "Lookups.pdf").exists()
     pdfs = sorted(x.name for x in lessons.glob("*.pdf"))
-    assert any(x.startswith("بريف") for x in pdfs) and any(x.startswith("الفرق") for x in pdfs), pdfs
+    assert any(x.startswith("بريف") for x in pdfs) and not any(x.startswith("الفرق") for x in pdfs), pdfs
+    assert [x.name.startswith("الفرق") for x in (lessons / "الفرق").iterdir()] == [True], "in its own folder"
     assert len(list(root.rglob("Lookups.mp4"))) == 2, "the video he already had wasn't downloaded again"
     assert any(x.name.startswith("بريف") for x in mine.glob("*.pdf")), "brief lands beside the copy he has"
     sent = st.telegram[n:]
@@ -142,9 +143,12 @@ def _pc_sync(st, base, tmp_path, man, ib):
     assert len(docs) == 2 and all(m["is_pdf"] for m in docs), "his lecturer's brief + difference; the newest's were already sent"
     assert not list(root.rglob("*.part"))
 
+    # A lecture he already had gets the folder too, before its difference PDF is ready.
+    shutil.rmtree(lessons / "الفرق")
     n = len(st.telegram)
     run()
     assert len(st.telegram) == n, "a second run has nothing new to say"
+    assert (lessons / "الفرق").is_dir()
 
     done = home / "done.json"
     before = json.loads(done.read_text(encoding="utf-8-sig"))
