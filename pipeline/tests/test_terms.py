@@ -14,6 +14,12 @@ from rlt.terms import fix_text, fix_transcript
     ("نفتح باور بي آي ونكتب داكس", "نفتح Power BI ونكتب DAX"),
     ("اكتب sum if هنا", "اكتب SUMIF هنا"),
     ("نجيب الأفريج والمنموم وبروفيت", "نجيب ال Average وال Minimum و Profit"),
+    # heard in the first lecture made with the Cohere and QwenCleo models
+    ("الباور باي أوسع منه", "ال Power BI أوسع منه"),
+    ("ما فتحش الباور بي قبل كده", "ما فتحش ال Power BI قبل كده"),
+    ("وقلت له شفت كنترول سهم يمين", "وقلت له Shift Control سهم يمين"),
+    ("اسمه كالكليتيد كولم", "اسمه Calculated Column"),
+    ("بايثون وسيكول، فريجون جديد", "Python و SQL، Version جديد"),
 ])
 def test_known_spellings(said, want):
     assert fix_text(said)[0] == want
@@ -22,7 +28,7 @@ def test_known_spellings(said, want):
 @pytest.mark.parametrize("said", [
     "القطر بيفوت الساعة خمسة", "يا أستاذ بتزعقي ليه", "الناس بيكلموني كتير", "احنا بنعاني من الواسطة",
     "ده تابلو جميل", "ال major بتاعي computer science", "we look up the value if error", "خد بالك من الباندا",
-    "بيفوت، تيبل", "", "count the unique value",
+    "بيفوت، تيبل", "فجاب لي كاونت ايه", "شفت المدى بتاع البيانات", "", "count the unique value",
 ])
 def test_ordinary_speech_stays(said):
     assert fix_text(said) == (said, [])
