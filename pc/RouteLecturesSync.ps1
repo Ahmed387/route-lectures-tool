@@ -1,6 +1,7 @@
 ﻿# Route lectures -> this PC. Runs hidden every 15 minutes (Task Scheduler, set up by install.ps1).
 # Only on Wi-Fi: downloads the lectures listed in pc_manifest.json (his lecturer's, Mentors, English),
-# with the brief and "difference" PDFs beside each lecture, then says on Telegram what it downloaded.
+# with the brief beside each lecture and the "difference" PDF in its own folder there, then says on
+# Telegram what it downloaded.
 # Files already on the PC (same name and size, anywhere under the root folder) are never downloaded again.
 # Windows PowerShell 5.1, nothing to install.
 
@@ -283,12 +284,15 @@ try {
             Save-Done
         }
 
-        # 2. Brief + difference PDFs beside the lecture (again when they're remade).
+        # 2. The brief beside the lecture, the difference PDF in a folder of its own (again when they're remade).
+        $diffDir = Join-Path $dir 'الفرق'
+        if ($it.analyze) { New-Item -ItemType Directory -Force -Path $diffDir | Out-Null }   # there before the PDF is ready
         $ver = [int]$it.extras_version
         $gotExtras = New-Object System.Collections.ArrayList
         if (@($it.extras).Count -and $ver -gt [int]$st.extras_version) {
             foreach ($x in @($it.extras)) {
-                $target = Join-Path $dir (Safe $x.name)
+                if ($x.kind -eq 'diff') { New-Item -ItemType Directory -Force -Path $diffDir | Out-Null }
+                $target = Join-Path $(if ($x.kind -eq 'diff') { $diffDir } else { $dir }) (Safe $x.name)
                 Save-DriveFile $x.id $target 0 $false
                 [void]$gotExtras.Add($target)
             }
