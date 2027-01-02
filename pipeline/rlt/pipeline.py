@@ -17,10 +17,10 @@ from .docs import any_text
 from .drive import GOOGLE_DOC, GOOGLE_SLIDES, Drive
 from .llm import Chain
 from .parts import lesson_videos, same_videos, signature
-from .quality import is_complete, problems
+from .quality import WEAK_MODELS, is_complete, problems
 from .telegram import Telegram, esc
 from .terms import fix_transcript
-from .transcribe import transcribe
+from .transcribe import Segment, Transcript, transcribe
 from .util import log
 
 DOC_EXT = {"application/pdf": ".pdf",
@@ -29,8 +29,9 @@ DOC_EXT = {"application/pdf": ".pdf",
 
 
 def process_media(cfg: Config, chain: Chain, lesson: dict[str, Any], videos: list[str], doc_paths: list[str],
-                  workdir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Everything after the files are on local disk. Returns (analysis, screenshots)."""
+                  workdir: str, before: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Everything after the files are on local disk. Returns (analysis, screenshots).
+    before: an unfinished analysis of the same videos; its transcript and good chunks are used again."""
     durations = [media.duration(v) for v in videos]
     names = [v.get("name", "") for v in lesson_videos(lesson)] if len(videos) > 1 else [""]
     parts: list[dict[str, Any]] = []
@@ -49,19 +50,31 @@ def process_media(cfg: Config, chain: Chain, lesson: dict[str, Any], videos: lis
                 f.t += start
                 frames.append(f)
     total = parts[-1]["end"]
-    tr = transcribe(cfg, chunks)
+    kept = _transcript(before)
+    tr = kept or transcribe(cfg, chunks)
     frames = vision.dedupe(vision.ocr_frames(frames))
-    term_fixes = fix_transcript(tr.segments, [(f.t, f.ocr) for f in frames])
-    log(f"terms: {len(term_fixes)} corrected")
+    if kept:
+        term_fixes = before["term_fixes"]
+        log("transcript kept from last time")
+    else:
+        term_fixes = fix_transcript(tr.segments, [(f.t, f.ocr) for f in frames])
+        log(f"terms: {len(term_fixes)} corrected")
     docs_text = "\n".join(t for t in (any_text(p) for p in doc_paths) if t)
     a = analyze_lesson(chain, lesson, tr, frames, docs_text, total, cfg.chunk_seconds, cfg.images_per_chunk,
-                       [(p["start"], p["end"]) for p in parts])
+                       [(p["start"], p["end"]) for p in parts], done=before.get("chunks") if kept else None)
     if len(parts) > 1:
         a["parts"] = parts
     a["term_fixes"] = term_fixes[:300]
     a["asr_engines"] = sorted(set(tr.engines))
     shots = [{"t": f.t, "path": f.path} for f in frames]
     return a, shots
+
+
+def _transcript(a: dict[str, Any] | None) -> Transcript | None:
+    """The finished transcript of an unfinished analysis. Older ones, without the term corrections, are made again."""
+    if not a or "term_fixes" not in a or a.get("audio_missing") or not a.get("transcript") or "none" in a.get("asr_engines", ["none"]):
+        return None
+    return Transcript([Segment(s["start"], s["end"], s["text"]) for s in a["transcript"]], list(a["asr_engines"]))
 
 
 def _fetch_lesson_files(drive: Drive, lesson: dict[str, Any], workdir: str) -> tuple[list[str], list[str]]:
@@ -120,10 +133,13 @@ class _Silent:
 
 
 def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[str, Any] | None = None,
-            quiet: bool = False, out: dict[str, Any] | None = None, deadline: float | None = None) -> dict[str, Any]:
+            quiet: bool = False, out: dict[str, Any] | None = None, deadline: float | None = None,
+            strict: bool = False) -> dict[str, Any]:
     """job: given directly (watch/newest) instead of asked from the bot; then the bot isn't told about it.
     quiet: send nothing on Telegram. out: collects the PDFs made ({"briefs": {id: path}, "compares": [(path, c)], "analyses": {id: a}}).
-    deadline: after this time no further lecture is started, except the first; the comparison uses what is ready."""
+    deadline: after this time no further lecture is started, except the first; the comparison uses what is ready.
+    strict: the weak local model may only write the first lecture's brief. A lecture the good models didn't finish
+    stays out of the comparison, and the next run goes on from where it stopped."""
     bridge = bridge or Bridge(cfg)
     from_bot = job is None
     if job is None:
@@ -183,13 +199,19 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[st
             shutil.rmtree(wd, ignore_errors=True)
             os.makedirs(wd)
             videos, docs = _fetch_lesson_files(drive, lesson, wd)
-            a, shots = process_media(cfg, chain, lesson, videos, docs, wd)
+            chain.strict = strict and n > 1
+            before = stored if stored and same_videos(stored, lesson) else None
+            a, shots = process_media(cfg, chain, lesson, videos, docs, wd, before)
             a["videos"] = signature(lesson)
             for v in videos:
                 os.remove(v)  # free runner disk; nothing is ever copied to his Drive
             drive.upload_json(results, name, a)
-            analyses[lid] = a
             summary["lessons"].append(_lesson_summary(a))
+            if strict and n > 1 and set(a.get("sources") or []) & (WEAK_MODELS | {"extractive"}):
+                log(f"lesson {n}: not finished, the next run goes on")
+                shutil.rmtree(wd, ignore_errors=True)
+                continue
+            analyses[lid] = a
             if lesson.get("send_brief", True):
                 p = pdf.lesson_pdf(a, shots, os.path.join(wd, f"{lid}.pdf"), cfg.pdf_max_shots)
                 tg.send(brief.lesson_note(a))
@@ -200,6 +222,7 @@ def run_job(cfg: Config, job_id: str, bridge: Bridge | None = None, job: dict[st
                         drive.upload(results, f"lecture_{lid}.pdf", fh.read(), "application/pdf")
             shutil.rmtree(os.path.join(wd, "audio"), ignore_errors=True)
 
+        chain.strict = strict
         specs = job.get("compares") or ([job["compare"]] if job.get("compare") else [])
         for i, cmp_spec in enumerate(specs):
             cname = f"compare_{job_id}" + (f"_{i + 1}" if i else "")

@@ -116,7 +116,7 @@ def test_time_up_skips_the_other_lectures_but_not_his(monkeypatch, tmp_path):
     from rlt import pipeline
     ran = []
 
-    def media(cfg, chain, lesson, videos, docs, wd):
+    def media(cfg, chain, lesson, videos, docs, wd, before=None):
         ran.append(lesson["lesson_id"])
         return {**GOOD, "lesson_id": lesson["lesson_id"]}, []
     monkeypatch.setattr(pipeline, "process_media", media)
